@@ -196,11 +196,9 @@ jobs:
           sed -i '/^android: include(android_openssl\/openssl.pri)/d' defaults.pri
           sed -i 's/^ANDROID_ABIS = .*/ANDROID_ABIS = arm64-v8a/' defaults.pri
           qmake -spec android-clang 'ANDROID_ABIS=arm64-v8a' 'ANDROID_NDK_ROOT=/usr/local/lib/android/sdk/ndk/21.1.6352462' 'CONFIG-=debug' 'CONFIG+=release'
-          make qmake_all
-          for abi in arm64-v8a; do
-            make -j4 -C src -f Makefile.qdomyos-zwift "$abi-all"
-          done
-          make -j4 && make INSTALL_ROOT=${{ github.workspace }}/output/android/ install
+          # Single-ABI release qmake generates a normal Makefile without ABI-specific targets.
+          make -j4
+          make INSTALL_ROOT=${{ github.workspace }}/output/android/ install
           cat src/android-qdomyos-zwift-deployment-settings.json
 
       - name: Cache Gradle
