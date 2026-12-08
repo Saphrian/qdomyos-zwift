@@ -30,7 +30,7 @@ heartratebelt::heartratebelt() {
             gattCommunicationChannelService->state() == QLowEnergyService::ServiceDiscovered) {
             gloryFitMeasuring = true;
             gattCommunicationChannelService->writeCharacteristic(
-                gloryFitCommand, QByteArray::fromHex("e511"), QLowEnergyService::WriteWithoutResponse);
+                gloryFitCommand, QByteArray::fromHex("e511"), gloryFitWriteMode);
         }
     });
 }
@@ -108,7 +108,7 @@ void heartratebelt::stopGloryFitMeasurement() {
     if (gloryFitMeasuring && gattCommunicationChannelService &&
         gattCommunicationChannelService->state() == QLowEnergyService::ServiceDiscovered) {
         gattCommunicationChannelService->writeCharacteristic(
-            gloryFitCommand, QByteArray::fromHex("e500"), QLowEnergyService::WriteWithoutResponse);
+            gloryFitCommand, QByteArray::fromHex("e500"), gloryFitWriteMode);
     }
     gloryFitMeasuring = false;
 }
@@ -255,11 +255,17 @@ void heartratebelt::stateChanged(QLowEnergyService::ServiceState state) {
         const auto cccd = gattNotifyCharacteristic.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration);
         if (gloryFit) {
             gloryFitCommand = service->characteristic(gloryFitCommandUuid);
+            const auto commandProperties = gloryFitCommand.properties();
+            const bool canWriteWithoutResponse = commandProperties.testFlag(QLowEnergyCharacteristic::WriteNoResponse);
+            const bool canWriteWithResponse = commandProperties.testFlag(QLowEnergyCharacteristic::Write);
             if (!cccd.isValid() || !gattNotifyCharacteristic.properties().testFlag(QLowEnergyCharacteristic::Notify) ||
-                !gloryFitCommand.properties().testFlag(QLowEnergyCharacteristic::WriteNoResponse)) {
+                (!canWriteWithResponse && !canWriteWithoutResponse)) {
                 emit debug(QStringLiteral("GloryFit live heart rate characteristics unavailable"));
                 return;
             }
+            // KW66 exposes 33F1 with acknowledged writes. Other GloryFit watches may use unacknowledged writes.
+            gloryFitWriteMode = canWriteWithoutResponse ? QLowEnergyService::WriteWithoutResponse
+                                                       : QLowEnergyService::WriteWithResponse;
         }
 
         // establish hook into notifications
@@ -289,7 +295,7 @@ void heartratebelt::descriptorWritten(const QLowEnergyDescriptor &descriptor, co
         newValue == QByteArray::fromHex("0100")) {
         emit debug(QStringLiteral("Starting experimental GloryFit live heart rate"));
         gattCommunicationChannelService->writeCharacteristic(
-            gloryFitCommand, QByteArray::fromHex("d602"), QLowEnergyService::WriteWithoutResponse);
+            gloryFitCommand, QByteArray::fromHex("d602"), gloryFitWriteMode);
         gloryFitStartTimer.start(1500);
     }
 }

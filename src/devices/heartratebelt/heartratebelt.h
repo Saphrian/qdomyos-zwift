@@ -50,6 +50,7 @@ class heartratebelt : public treadmill {
     bool gloryFit = false;
     bool gloryFitMeasuring = false;
     QLowEnergyCharacteristic gloryFitCommand;
+    QLowEnergyService::WriteMode gloryFitWriteMode = QLowEnergyService::WriteWithResponse;
     QTimer gloryFitStartTimer;
     void stopGloryFitMeasurement();
     void publishHeartRate(uint16_t bpm);
