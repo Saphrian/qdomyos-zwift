@@ -8,15 +8,35 @@
 #include <QSettings>
 #include <QThread>
 
+namespace {
+// Experimental GloryFit live HR protocol described in RyzeWaveWatch, docs/PROTOCOL.md.
+// The 56FF data service (34F1/34F2) is separate from live heart rate.
+const QBluetoothUuid gloryFitService(quint16(0x55ff));
+const QBluetoothUuid gloryFitCommandUuid(quint16(0x33f1));
+const QBluetoothUuid gloryFitNotifyUuid(quint16(0x33f2));
+} // namespace
+
 heartratebelt::heartratebelt() {
     // Initialize the update timer to run every second
     updateTimer = new QTimer(this);
     updateTimer->setInterval(1000);  // 1 second
     connect(updateTimer, &QTimer::timeout, this, &heartratebelt::update);
     updateTimer->start();
+
+    gloryFitStartTimer.setSingleShot(true);
+    gloryFitStartTimer.setTimerType(Qt::PreciseTimer);
+    connect(&gloryFitStartTimer, &QTimer::timeout, this, [this]() {
+        if (!disconnectingForGood && gattCommunicationChannelService &&
+            gattCommunicationChannelService->state() == QLowEnergyService::ServiceDiscovered) {
+            gloryFitMeasuring = true;
+            gattCommunicationChannelService->writeCharacteristic(
+                gloryFitCommand, QByteArray::fromHex("e511"), QLowEnergyService::WriteWithoutResponse);
+        }
+    });
 }
 
 heartratebelt::~heartratebelt() {
+    stopGloryFitMeasurement();
     if (updateTimer) {
         updateTimer->stop();
         delete updateTimer;
@@ -71,6 +91,7 @@ void heartratebelt::serviceDiscovered(const QBluetoothUuid &gatt) {
 void heartratebelt::disconnectBluetooth() {
     qDebug() << QStringLiteral("heartratebelt::disconnect") << m_control;
 
+    stopGloryFitMeasurement();
     if (m_control) {
         m_control->disconnectFromDevice();
     }
@@ -80,6 +101,16 @@ void heartratebelt::disconnectForGood() {
     disconnectingForGood = true;
     updateTimer->stop();
     disconnectBluetooth();
+}
+
+void heartratebelt::stopGloryFitMeasurement() {
+    gloryFitStartTimer.stop();
+    if (gloryFitMeasuring && gattCommunicationChannelService &&
+        gattCommunicationChannelService->state() == QLowEnergyService::ServiceDiscovered) {
+        gattCommunicationChannelService->writeCharacteristic(
+            gloryFitCommand, QByteArray::fromHex("e500"), QLowEnergyService::WriteWithoutResponse);
+    }
+    gloryFitMeasuring = false;
 }
 
 void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &characteristic, const QByteArray &newValue) {
@@ -102,6 +133,17 @@ void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &charac
         return;
     }
 
+    if (gloryFit) {
+        if (gloryFitMeasuring && characteristic == gattNotifyCharacteristic && newValue.size() == 4 &&
+            newValue.startsWith(QByteArray::fromHex("e51100"))) {
+            const auto bpm = static_cast<uint8_t>(newValue.at(3));
+            if (bpm > 0) {
+                publishHeartRate(bpm);
+            }
+        }
+        return;
+    }
+
     // Handle Heart Rate Measurement according to Bluetooth Heart Rate Profile
     if (newValue.length() > 1) {
         uint8_t flags = (uint8_t)newValue[0];
@@ -111,27 +153,17 @@ void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &charac
         // 0 = UINT8, 1 = UINT16
         bool hrFormat16bit = (flags & 0x01) != 0;
 
+        uint16_t bpm;
         if (hrFormat16bit && newValue.length() > 2) {
             // 16-bit heart rate value
-            Heart = (uint16_t)(((uint8_t)newValue[2] << 8) | (uint8_t)newValue[1]);
+            bpm = (uint16_t)(((uint8_t)newValue[2] << 8) | (uint8_t)newValue[1]);
             index = 3;
         } else {
             // 8-bit heart rate value
-            Heart = (uint8_t)newValue[1];
+            bpm = (uint8_t)newValue[1];
             index = 2;
         }
-        // 0 is what some chest straps send without skin contact: not a heart rate
-        if (Heart.value() > 0) {
-            lastHeartRateTime = QDateTime::currentDateTime();
-            if (heartRateSilent) {
-                heartRateSilent = false;
-                emit debug(QStringLiteral("heart rate is back"));
-                if (homeform::singleton())
-                    homeform::singleton()->setToastRequested(
-                        QObject::tr("%1 (HR sensor) connected!").arg(bluetoothDevice.name()));
-            }
-        }
-        emit heartRate((uint8_t)Heart.value());
+        publishHeartRate(bpm);
 
         // Bit 3: Energy Expended Status
         // If set, 2 bytes of Energy Expended follow the HR value
@@ -157,6 +189,22 @@ void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &charac
     }
 
     emit debug(QStringLiteral("Current heart: ") + QString::number(Heart.value()));
+}
+
+void heartratebelt::publishHeartRate(uint16_t bpm) {
+    Heart = bpm;
+    // 0 is what some chest straps send without skin contact: not a heart rate
+    if (Heart.value() > 0) {
+        lastHeartRateTime = QDateTime::currentDateTime();
+        if (heartRateSilent) {
+            heartRateSilent = false;
+            emit debug(QStringLiteral("heart rate is back"));
+            if (homeform::singleton())
+                homeform::singleton()->setToastRequested(
+                    QObject::tr("%1 (HR sensor) connected!").arg(bluetoothDevice.name()));
+        }
+    }
+    emit heartRate((uint8_t)Heart.value());
 }
 
 void heartratebelt::stateChanged(QLowEnergyService::ServiceState state) {
@@ -192,17 +240,26 @@ void heartratebelt::stateChanged(QLowEnergyService::ServiceState state) {
             return;
         }
 
-        // Original code for Heart Rate Service
-        auto characteristics_list = gattCommunicationChannelService->characteristics();
-        for (const QLowEnergyCharacteristic &c : qAsConst(characteristics_list)) {
-            emit debug(QStringLiteral("characteristic ") + c.uuid().toString());
+        if (!service || service != gattCommunicationChannelService) {
+            return;
         }
 
-        gattNotifyCharacteristic =
-            gattCommunicationChannelService->characteristic(QBluetoothUuid(QBluetoothUuid::HeartRateMeasurement));
-        if(!gattNotifyCharacteristic.isValid()) {
-            qDebug() << "gattNotifyCharacteristic not valid for HR";
+        const QBluetoothUuid notifyUuid =
+            gloryFit ? gloryFitNotifyUuid : QBluetoothUuid(QBluetoothUuid::HeartRateMeasurement);
+        gattNotifyCharacteristic = service->characteristic(notifyUuid);
+        if (!gattNotifyCharacteristic.isValid()) {
+            emit debug(QStringLiteral("Heart rate notification characteristic unavailable"));
             return;
+        }
+
+        const auto cccd = gattNotifyCharacteristic.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration);
+        if (gloryFit) {
+            gloryFitCommand = service->characteristic(gloryFitCommandUuid);
+            if (!cccd.isValid() || !gattNotifyCharacteristic.properties().testFlag(QLowEnergyCharacteristic::Notify) ||
+                !gloryFitCommand.properties().testFlag(QLowEnergyCharacteristic::WriteNoResponse)) {
+                emit debug(QStringLiteral("GloryFit live heart rate characteristics unavailable"));
+                return;
+            }
         }
 
         // establish hook into notifications
@@ -219,13 +276,22 @@ void heartratebelt::stateChanged(QLowEnergyService::ServiceState state) {
         QByteArray descriptor;
         descriptor.append((char)0x01);
         descriptor.append((char)0x00);
-        gattCommunicationChannelService->writeDescriptor(
-            gattNotifyCharacteristic.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration), descriptor);
+        service->writeDescriptor(cccd, descriptor);
     }
 }
 
 void heartratebelt::descriptorWritten(const QLowEnergyDescriptor &descriptor, const QByteArray &newValue) {
     emit debug(QStringLiteral("descriptorWritten ") + descriptor.name() + " " + newValue.toHex(' '));
+
+    if (gloryFit && !disconnectingForGood && !gloryFitMeasuring && !gloryFitStartTimer.isActive() &&
+        sender() == gattCommunicationChannelService &&
+        descriptor == gattNotifyCharacteristic.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration) &&
+        newValue == QByteArray::fromHex("0100")) {
+        emit debug(QStringLiteral("Starting experimental GloryFit live heart rate"));
+        gattCommunicationChannelService->writeCharacteristic(
+            gloryFitCommand, QByteArray::fromHex("d602"), QLowEnergyService::WriteWithoutResponse);
+        gloryFitStartTimer.start(1500);
+    }
 }
 
 void heartratebelt::characteristicWritten(const QLowEnergyCharacteristic &characteristic, const QByteArray &newValue) {
@@ -236,17 +302,21 @@ void heartratebelt::characteristicWritten(const QLowEnergyCharacteristic &charac
 void heartratebelt::serviceScanDone(void) {
     emit debug(QStringLiteral("serviceScanDone"));
 
-    auto services_list = m_control->services();
-    for (const QBluetoothUuid &s : qAsConst(services_list)) {
+    const auto services = m_control->services();
+    const QBluetoothUuid standardHeartRateService(QBluetoothUuid::HeartRate);
+    gloryFit = !services.contains(standardHeartRateService) && services.contains(gloryFitService);
+    const QBluetoothUuid heartRateService = gloryFit ? gloryFitService : standardHeartRateService;
+
+    for (const QBluetoothUuid &s : services) {
         qDebug() << QStringLiteral("heartRateBelt services ") << s.toString();
-        if (s == QBluetoothUuid::HeartRate) {
-            QBluetoothUuid _gattCommunicationChannelServiceId(QBluetoothUuid::HeartRate);
-            gattCommunicationChannelService = m_control->createServiceObject(_gattCommunicationChannelServiceId);
-            connect(gattCommunicationChannelService, &QLowEnergyService::stateChanged, this,
-                    &heartratebelt::stateChanged);
-            gattCommunicationChannelService->discoverDetails();
-        }
-        else if (s == QBluetoothUuid::BatteryService) {
+        if (s == heartRateService) {
+            gattCommunicationChannelService = m_control->createServiceObject(s, m_control);
+            if (gattCommunicationChannelService) {
+                connect(gattCommunicationChannelService, &QLowEnergyService::stateChanged, this,
+                        &heartratebelt::stateChanged);
+                gattCommunicationChannelService->discoverDetails();
+            }
+        } else if (s == QBluetoothUuid::BatteryService) {
             QBluetoothUuid _gattBatteryServiceId(QBluetoothUuid::BatteryService);
             gattBatteryService = m_control->createServiceObject(_gattBatteryServiceId);
             connect(gattBatteryService, &QLowEnergyService::stateChanged, this,
@@ -329,6 +399,17 @@ void heartratebelt::controllerStateChanged(QLowEnergyController::ControllerState
         connectingTime = QDateTime();  // Reset timestamp for other states
     }
     
+    if (state == QLowEnergyController::UnconnectedState) {
+        gloryFitStartTimer.stop();
+        gloryFitMeasuring = false;
+        gloryFitCommand = {};
+        gattNotifyCharacteristic = {};
+        if (gattCommunicationChannelService) {
+            gattCommunicationChannelService->deleteLater();
+            gattCommunicationChannelService = nullptr;
+        }
+    }
+
     if (state == QLowEnergyController::UnconnectedState && m_control && !disconnectingForGood) {
         qDebug() << QStringLiteral("trying to connect back again...");
         connectBackLater();

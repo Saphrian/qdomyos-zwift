@@ -1,8 +1,8 @@
-name: QZ EL520 Android V2 RELEASE (personal GPL build)
+name: QZ EL520 Android V3 RELEASE (personal GPL build)
 
 on:
   push:
-    branches: [el520-android]
+    branches: [el520-android-v3]
     paths:
       - '.github/workflows/el520-android.yml'
       - 'src/**'
@@ -251,12 +251,12 @@ jobs:
           test -n "$UNSIGNED"
           python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; print("Unsigned APK ABIs:",abis); assert abis=={"arm64-v8a"},abis' "$UNSIGNED"
           mkdir -p "${{ github.workspace }}/dist"
-          KEYSTORE="$RUNNER_TEMP/el520-v2.jks"
+          KEYSTORE="$RUNNER_TEMP/el520-v3.jks"
           PASS="$(openssl rand -hex 24)"
           echo "::add-mask::$PASS"
           keytool -genkeypair -keystore "$KEYSTORE" -storepass "$PASS" -keypass "$PASS" -alias el520 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=EL520 Personal Build" -storetype PKCS12
           "$TOOLS/zipalign" -P 16 -f 4 "$UNSIGNED" "$RUNNER_TEMP/el520-aligned.apk"
-          APK="${{ github.workspace }}/dist/QZ-EL520-v2-release-arm64.apk"
+          APK="${{ github.workspace }}/dist/QZ-EL520-v3-release-arm64.apk"
           "$TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias el520 --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$APK" "$RUNNER_TEMP/el520-aligned.apk"
           "$TOOLS/apksigner" verify --verbose "$APK"
           "$TOOLS/zipalign" -c -P 16 4 "$APK"
@@ -272,7 +272,7 @@ jobs:
       - name: Archive apk binary
         uses: actions/upload-artifact@v4
         with:
-          name: QZ-EL520-v2-release-arm64
-          path: ${{ github.workspace }}/dist/QZ-EL520-v2-release-arm64.apk
+          name: QZ-EL520-v3-release-arm64
+          path: ${{ github.workspace }}/dist/QZ-EL520-v3-release-arm64.apk
           if-no-files-found: error
 
