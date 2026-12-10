@@ -552,13 +552,29 @@ class HealthConnectHelperTest {
     }
 
     @Test
-    fun `elliptical workout is exported without step records`() {
-        val samples = twoSamples(1_000L, 2_000L, distance = 0.02, stepCount = 500.0)
-        val records = HealthConnectHelper.buildRecords(samples, "EL520 session", ELLIPTICAL, "Domyos EL520")
+    fun `Domyos elliptical estimates steps once from cadence and reuses the export ID`() {
+        val samples = JSONArray().apply {
+            put(makeSample(1_000L, speed = 5.0, cadence = 60.0))
+            put(makeSample(2_000L, speed = 5.0, cadence = 60.0))
+            put(makeSample(3_000L, speed = 5.0, cadence = 60.0))
+        }
+        val records = HealthConnectHelper.buildRecords(samples, "EL520 session", ELLIPTICAL, "Domyos-EL520")
+        val repeated = HealthConnectHelper.buildRecords(samples, "EL520 session", ELLIPTICAL, "Domyos-EL520")
+        val steps = records.filterIsInstance<StepsRecord>().single()
 
         assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL, sessionOf(records).exerciseType)
-        assertTrue(records.any { it is DistanceRecord })
-        assertFalse(records.any { it is StepsRecord || it is StepsCadenceRecord })
+        assertEquals(2L, steps.count)
+        assertEquals(steps.metadata.clientRecordId, repeated.filterIsInstance<StepsRecord>().single().metadata.clientRecordId)
+        assertFalse(steps.metadata.clientRecordId.isNullOrEmpty())
+        assertFalse(records.any { it is StepsCadenceRecord })
+    }
+
+    @Test
+    fun `Domyos elliptical uses measured steps without adding its cadence estimate`() {
+        val samples = twoSamples(1_000L, 2_000L, stepCount = 500.0)
+        val records = HealthConnectHelper.buildRecords(samples, "EL520 session", ELLIPTICAL, "Domyos-EL520")
+
+        assertEquals(500L, records.filterIsInstance<StepsRecord>().single().count)
     }
 
     // ── buildRecords: steps cadence vs cycling cadence ────────────────────────

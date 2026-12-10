@@ -232,6 +232,22 @@ class HealthConnectHelper {
             return first..minOf(last + 1, samples.length() - 1)
         }
 
+        // A Domyos console reports cadence in pedal revolutions per minute.
+        // Count one step equivalent per revolution and omit gaps in the one-second samples.
+        private fun ellipticalSteps(samples: JSONArray, active: IntRange): Long {
+            var revolutions = 0.0
+            for (i in active.first until active.last) {
+                val current = samples.getJSONObject(i)
+                val next = samples.getJSONObject(i + 1)
+                val elapsedMillis = next.getLong("time") - current.getLong("time")
+                val rpm = current.optDouble("cadence", 0.0)
+                if (elapsedMillis in 1L..5000L && rpm.isFinite() && rpm > 0) {
+                    revolutions += rpm * elapsedMillis / 60000.0
+                }
+            }
+            return revolutions.toLong()
+        }
+
         // Visible for testing — grantedPermissions defaults to all permissions so existing tests pass unchanged.
         @JvmStatic
         fun buildRecords(
@@ -255,6 +271,12 @@ class HealthConnectHelper {
             }
             val zoneOffset = ZoneId.systemDefault().rules.getOffset(start)
             val records = mutableListOf<Record>()
+            val workoutKey = "qz:$deviceType:${start.toEpochMilli()}"
+            fun exportMetadata(kind: String) = Metadata(
+                clientRecordId = "$workoutKey:$kind",
+                clientRecordVersion = end.toEpochMilli().coerceAtLeast(0L),
+                recordingMethod = Metadata.RECORDING_METHOD_ACTIVELY_RECORDED
+            )
 
             records += ExerciseSessionRecord(
                 startTime = start,
@@ -264,7 +286,7 @@ class HealthConnectHelper {
                 exerciseType = exerciseType(deviceType),
                 title = if (title.isNullOrBlank()) "QZ workout" else title,
                 notes = deviceName,
-                metadata = Metadata(recordingMethod = Metadata.RECORDING_METHOD_ACTIVELY_RECORDED)
+                metadata = exportMetadata("session")
             )
 
             val hasDistance = grantedPermissions.contains(HealthPermission.getWritePermission(DistanceRecord::class))
@@ -317,16 +339,22 @@ class HealthConnectHelper {
                 }
             }
 
-            // Elliptical pedal revolutions are not walking or running steps.
-            if (hasSteps && deviceType != 4) {
-                val stepCount = last.optDouble("stepCount", 0.0).toLong()
+            if (hasSteps) {
+                val measuredSteps = last.optDouble("stepCount", 0.0).toLong()
+                val isDomyosElliptical = deviceType == 4 && deviceName?.startsWith("Domyos-EL", ignoreCase = true) == true
+                val stepCount = if (measuredSteps <= 0L && isDomyosElliptical) {
+                    ellipticalSteps(samples, active)
+                } else {
+                    measuredSteps
+                }
                 if (stepCount > 0L) {
                     records += StepsRecord(
                         startTime = start,
                         startZoneOffset = zoneOffset,
                         endTime = end,
                         endZoneOffset = zoneOffset,
-                        count = stepCount
+                        count = stepCount,
+                        metadata = exportMetadata("steps")
                     )
                 }
             }
