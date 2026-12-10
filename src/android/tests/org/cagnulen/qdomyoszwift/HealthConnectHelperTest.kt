@@ -551,6 +551,16 @@ class HealthConnectHelperTest {
         assertFalse(records.any { it is StepsRecord })
     }
 
+    @Test
+    fun `elliptical workout is exported without step records`() {
+        val samples = twoSamples(1_000L, 2_000L, distance = 0.02, stepCount = 500.0)
+        val records = HealthConnectHelper.buildRecords(samples, "EL520 session", ELLIPTICAL, "Domyos EL520")
+
+        assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL, sessionOf(records).exerciseType)
+        assertTrue(records.any { it is DistanceRecord })
+        assertFalse(records.any { it is StepsRecord || it is StepsCadenceRecord })
+    }
+
     // ── buildRecords: steps cadence vs cycling cadence ────────────────────────
 
     @Test

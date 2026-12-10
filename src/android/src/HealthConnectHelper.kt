@@ -317,7 +317,8 @@ class HealthConnectHelper {
                 }
             }
 
-            if (hasSteps) {
+            // Elliptical pedal revolutions are not walking or running steps.
+            if (hasSteps && deviceType != 4) {
                 val stepCount = last.optDouble("stepCount", 0.0).toLong()
                 if (stepCount > 0L) {
                     records += StepsRecord(

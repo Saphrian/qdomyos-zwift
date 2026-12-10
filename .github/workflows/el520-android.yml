@@ -1,8 +1,8 @@
-name: QZ EL520 Android V3 RELEASE (personal GPL build)
+name: QZ EL520 Android V3 Health Connect RELEASE (personal GPL build)
 
 on:
   push:
-    branches: [el520-android-v3]
+    branches: [el520-android-v3-health-connect]
     paths:
       - '.github/workflows/el520-android.yml'
       - 'src/**'
@@ -240,6 +240,10 @@ jobs:
           python3 -c 'from pathlib import Path; p=Path("../output/android/build.gradle"); s=p.read_text(); marker="    defaultConfig {"; assert s.count(marker)==1; p.write_text(s.replace(marker, marker+"\n        ndk { abiFilters \"arm64-v8a\" }",1))' 
           "$GRADLE_DIST_DIR/bin/gradle" -g "$GRADLE_USER_HOME" --no-daemon -p ${{ github.workspace }}/output/android assembleRelease
 
+      - name: Test Health Connect export
+        run: |
+          "${{ github.workspace }}/gradle-9.3.1/bin/gradle" -g "${{ github.workspace }}/.gradle-android" --no-daemon -p "${{ github.workspace }}/output/android" testReleaseUnitTest --tests org.cagnulen.qdomyoszwift.HealthConnectHelperTest
+
       - name: Sign release APK for personal installation
         shell: bash
         run: |
@@ -256,7 +260,7 @@ jobs:
           echo "::add-mask::$PASS"
           keytool -genkeypair -keystore "$KEYSTORE" -storepass "$PASS" -keypass "$PASS" -alias el520 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=EL520 Personal Build" -storetype PKCS12
           "$TOOLS/zipalign" -P 16 -f 4 "$UNSIGNED" "$RUNNER_TEMP/el520-aligned.apk"
-          APK="${{ github.workspace }}/dist/QZ-EL520-v3-release-arm64.apk"
+          APK="${{ github.workspace }}/dist/QZ-EL520-v3-health-connect-release-arm64.apk"
           "$TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias el520 --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$APK" "$RUNNER_TEMP/el520-aligned.apk"
           "$TOOLS/apksigner" verify --verbose "$APK"
           "$TOOLS/zipalign" -c -P 16 4 "$APK"
@@ -272,7 +276,7 @@ jobs:
       - name: Archive apk binary
         uses: actions/upload-artifact@v4
         with:
-          name: QZ-EL520-v3-release-arm64
-          path: ${{ github.workspace }}/dist/QZ-EL520-v3-release-arm64.apk
+          name: QZ-EL520-v3-health-connect-release-arm64
+          path: ${{ github.workspace }}/dist/QZ-EL520-v3-health-connect-release-arm64.apk
           if-no-files-found: error
 
