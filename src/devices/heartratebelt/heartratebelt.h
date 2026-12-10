@@ -53,7 +53,9 @@ class heartratebelt : public treadmill {
     bool sharedMeasurement = false;
     QLowEnergyCharacteristic gloryFitCommand;
     QLowEnergyService::WriteMode gloryFitWriteMode = QLowEnergyService::WriteWithResponse;
+    QTimer gloryFitPassiveTimer;
     QTimer gloryFitStartTimer;
+    void beginGloryFitMeasurement();
     void stopGloryFitMeasurement();
     void publishHeartRate(uint16_t bpm);
     QDateTime connectingTime;  // Timestamp when entering connecting state

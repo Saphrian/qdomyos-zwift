@@ -23,6 +23,9 @@ heartratebelt::heartratebelt() {
     connect(updateTimer, &QTimer::timeout, this, &heartratebelt::update);
     updateTimer->start();
 
+    gloryFitPassiveTimer.setSingleShot(true);
+    connect(&gloryFitPassiveTimer, &QTimer::timeout, this, &heartratebelt::beginGloryFitMeasurement);
+
     gloryFitStartTimer.setSingleShot(true);
     gloryFitStartTimer.setTimerType(Qt::PreciseTimer);
     connect(&gloryFitStartTimer, &QTimer::timeout, this, [this]() {
@@ -103,7 +106,19 @@ void heartratebelt::disconnectForGood() {
     disconnectBluetooth();
 }
 
+void heartratebelt::beginGloryFitMeasurement() {
+    if (disconnectingForGood || !gattCommunicationChannelService ||
+        gattCommunicationChannelService->state() != QLowEnergyService::ServiceDiscovered)
+        return;
+
+    emit debug(QStringLiteral("Starting experimental GloryFit live heart rate"));
+    gattCommunicationChannelService->writeCharacteristic(
+        gloryFitCommand, QByteArray::fromHex("d602"), gloryFitWriteMode);
+    gloryFitStartTimer.start(1500);
+}
+
 void heartratebelt::stopGloryFitMeasurement() {
+    gloryFitPassiveTimer.stop();
     gloryFitStartTimer.stop();
     if (!sharedMeasurement && gloryFitMeasuring && gattCommunicationChannelService &&
         gattCommunicationChannelService->state() == QLowEnergyService::ServiceDiscovered) {
@@ -134,10 +149,12 @@ void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &charac
     }
 
     if (gloryFit) {
-        if (gloryFitMeasuring && characteristic == gattNotifyCharacteristic && newValue.size() == 4 &&
+        if (!disconnectingForGood && (gloryFitMeasuring || sharedMeasurement) &&
+            characteristic == gattNotifyCharacteristic && newValue.size() == 4 &&
             newValue.startsWith(QByteArray::fromHex("e51100"))) {
             const auto bpm = static_cast<uint8_t>(newValue.at(3));
             if (bpm > 0) {
+                gloryFitPassiveTimer.stop();
                 publishHeartRate(bpm);
             }
         }
@@ -290,13 +307,15 @@ void heartratebelt::descriptorWritten(const QLowEnergyDescriptor &descriptor, co
     emit debug(QStringLiteral("descriptorWritten ") + descriptor.name() + " " + newValue.toHex(' '));
 
     if (gloryFit && !disconnectingForGood && !gloryFitMeasuring && !gloryFitStartTimer.isActive() &&
-        sender() == gattCommunicationChannelService &&
+        !gloryFitPassiveTimer.isActive() && sender() == gattCommunicationChannelService &&
         descriptor == gattNotifyCharacteristic.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration) &&
         newValue == QByteArray::fromHex("0100")) {
-        emit debug(QStringLiteral("Starting experimental GloryFit live heart rate"));
-        gattCommunicationChannelService->writeCharacteristic(
-            gloryFitCommand, QByteArray::fromHex("d602"), gloryFitWriteMode);
-        gloryFitStartTimer.start(1500);
+        if (sharedMeasurement) {
+            emit debug(QStringLiteral("Listening first for heart rate from a shared GloryFit connection"));
+            gloryFitPassiveTimer.start(4000);
+        } else {
+            beginGloryFitMeasurement();
+        }
     }
 }
 
@@ -406,6 +425,7 @@ void heartratebelt::controllerStateChanged(QLowEnergyController::ControllerState
     }
     
     if (state == QLowEnergyController::UnconnectedState) {
+        gloryFitPassiveTimer.stop();
         gloryFitStartTimer.stop();
         gloryFitMeasuring = false;
         gloryFitCommand = {};
