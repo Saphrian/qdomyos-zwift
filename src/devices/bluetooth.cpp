@@ -4811,6 +4811,8 @@ void bluetooth::disconnectHeartRateSensor() {
     if (heartRateBelt) {
         heartRateBelt->disconnect();
         heartRateBelt->disconnectForGood();
+        heartRateBelt->deleteLater();
+        heartRateBelt = nullptr;
     }
 }
 
