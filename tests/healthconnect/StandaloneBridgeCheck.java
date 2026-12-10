@@ -18,6 +18,15 @@ public final class StandaloneBridgeCheck {
         check(!id.isEmpty(), "Finish workout");
         check(EllipticalWorkoutBridge.lastWorkoutRevolutions() == 1, "Preserve count");
         check(EllipticalWorkoutBridge.finishWorkout(10, 10).isEmpty(), "Cannot finish twice");
+        SystemClock.setElapsedRealtimeForTest(3000);
+        EllipticalWorkoutBridge.onEllipticalCadence(0);
+        check(EllipticalWorkoutBridge.lastWorkoutRevolutions() == 1, "Zero RPM does not start");
+        EllipticalWorkoutBridge.onEllipticalCadence(60);
+        SystemClock.setElapsedRealtimeForTest(4000);
+        EllipticalWorkoutBridge.onEllipticalCadence(60);
+        EllipticalWorkoutBridge.finishOnStatsReset(1.5, 25);
+        check(EllipticalWorkoutBridge.lastWorkoutRevolutions() == 1, "Auto-start and reset");
+        check(EllipticalWorkoutBridge.lastWorkoutEndEpochMs() > 0, "Session finished");
         System.out.println("Elliptical Android bridge: OK");
     }
 }
