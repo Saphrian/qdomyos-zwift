@@ -197,6 +197,7 @@ class bluetooth : public QObject, public SignalHandler {
                        bool testResistance = false, int8_t bikeResistanceOffset = 4, double bikeResistanceGain = 1.0,
                        bool startDiscovery = true);
     ~bluetooth();
+    void disconnectHeartRateSensor();
     bluetoothdevice *device();
     bluetoothdevice *externalInclination() { return eliteRizer; }
     bluetoothdevice *heartRateDevice() { return heartRateBelt; }
@@ -452,7 +453,6 @@ class bluetooth : public QObject, public SignalHandler {
      * @brief Stop the Bluetooth discovery agent.
      */
     void stopDiscovery();
-    void disconnectHeartRateSensor();
 
     bool handleSignal(int signal) override;
     bool deviceHasService(const QBluetoothDeviceInfo &device, QBluetoothUuid service);
