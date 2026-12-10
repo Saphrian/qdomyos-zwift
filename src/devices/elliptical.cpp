@@ -49,7 +49,7 @@ void elliptical::update_metrics(bool watt_calc, const double watts) {
 #if defined(Q_OS_ANDROID) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     QAndroidJniObject::callStaticMethod<void>(
         "org/cagnulen/qdomyoszwift/EllipticalWorkoutBridge",
-        "updateCadence", "(D)V", paused ? 0.0 : currentCadence().value());
+        "onEllipticalCadence", "(D)V", paused ? 0.0 : currentCadence().value());
 #endif
 
     // Update iOS Live Activity with throttling
@@ -158,6 +158,12 @@ bool elliptical::connected() { return false; }
 BLUETOOTH_TYPE elliptical::deviceType() { return ELLIPTICAL; }
 
 void elliptical::clearStats() {
+#if defined(Q_OS_ANDROID) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    // Finalize before the distance and calorie metrics are cleared.
+    QAndroidJniObject::callStaticMethod<void>(
+        "org/cagnulen/qdomyoszwift/EllipticalWorkoutBridge",
+        "finishOnStatsReset", "(DD)V", currentDistance().value(), KCal.value());
+#endif
     moving.clear(true);
     elapsed.clear(true);
     Speed.clear(false);
