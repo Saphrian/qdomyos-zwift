@@ -1,5 +1,8 @@
 package org.cagnulen.qdomyoszwift;
 
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -43,6 +46,24 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 public class CustomQtActivity extends QtActivity {
+    public static boolean hasConnectedGattDevice(Context context, String address) {
+        BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        if (manager == null) {
+            return false;
+        }
+        try {
+            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT)) {
+                if (address.equalsIgnoreCase(device.getAddress())) {
+                    return true;
+                }
+            }
+        } catch (SecurityException ignored) {
+            // The normal scan and connection paths handle Bluetooth permissions.
+        }
+        return false;
+    }
+
+
     private static final String TAG = "CustomQtActivity";
     private static final int DOCUMENT_PICKER_PROFILE_REQUEST_CODE = 4101;
     private static final int DOCUMENT_PICKER_TRAINING_REQUEST_CODE = 4102;

@@ -452,6 +452,7 @@ class bluetooth : public QObject, public SignalHandler {
      * @brief Stop the Bluetooth discovery agent.
      */
     void stopDiscovery();
+    void disconnectHeartRateSensor();
 
     bool handleSignal(int signal) override;
     bool deviceHasService(const QBluetoothDeviceInfo &device, QBluetoothUuid service);

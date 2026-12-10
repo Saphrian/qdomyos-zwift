@@ -41,6 +41,7 @@ class heartratebelt : public treadmill {
     QDateTime createdTime = QDateTime::currentDateTime();
     // Another sensor was chosen: disconnects without the automatic reconnection
     void disconnectForGood();
+    void preserveSharedMeasurement(bool enabled) { sharedMeasurement = enabled; }
 
   private:
     bool disconnectingForGood = false;
@@ -49,6 +50,7 @@ class heartratebelt : public treadmill {
     QLowEnergyCharacteristic gattNotifyCharacteristic;
     bool gloryFit = false;
     bool gloryFitMeasuring = false;
+    bool sharedMeasurement = false;
     QLowEnergyCharacteristic gloryFitCommand;
     QLowEnergyService::WriteMode gloryFitWriteMode = QLowEnergyService::WriteWithResponse;
     QTimer gloryFitStartTimer;

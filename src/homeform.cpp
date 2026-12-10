@@ -2508,6 +2508,7 @@ void homeform::aboutToQuit() {
         fit_save_clicked();
     }
 
+    bluetoothManager->disconnectHeartRateSensor();
     if (bluetoothManager->device())
         bluetoothManager->device()->disconnectBluetooth();
 }

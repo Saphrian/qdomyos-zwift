@@ -15,6 +15,18 @@
 #include "androidactivityresultreceiver.h"
 #include "keepawakehelper.h"
 #include <QAndroidJniObject>
+
+static bool androidHasConnectedGattDevice(const QString &address) {
+    const auto activity = QAndroidJniObject::callStaticObjectMethod(
+        "org/qtproject/qt5/android/QtNative", "activity", "()Landroid/app/Activity;");
+    if (!activity.isValid())
+        return false;
+
+    const auto javaAddress = QAndroidJniObject::fromString(address);
+    return QAndroidJniObject::callStaticMethod<jboolean>(
+        "org/cagnulen/qdomyoszwift/CustomQtActivity", "hasConnectedGattDevice",
+        "(Landroid/content/Context;Ljava/lang/String;)Z", activity.object<jobject>(), javaAddress.object<jstring>());
+}
 #endif
 
 // RUN 7 and RUN 71 are observed BLE names. Preserve the existing two-digit
@@ -3895,6 +3907,13 @@ void bluetooth::connectedAndDiscovered() {
             }
         }
 
+#ifdef Q_OS_ANDROID
+        if (!heartRateBelt && !heartRateBeltName.isEmpty() &&
+            heartRateBeltName.startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive)) {
+            reconnectHeartRateBelt(heartRateBeltName);
+        }
+#endif
+
         // the first scan after 15 s: the heart rate of the machine, a watch app or the sensor just connected has
         // come by then
         if (!heartRateSensorScanStartedMs) {
@@ -4600,6 +4619,11 @@ void bluetooth::connectHeartRateBelt(const QBluetoothDeviceInfo &b) {
     connect(heartRateBelt, &heartratebelt::debug, this, &bluetooth::debug);
     connect(heartRateBelt, &heartratebelt::heartRate, this->device(), &bluetoothdevice::heartRate);
     connect(heartRateBelt, &heartratebelt::rrIntervalReceived, this->device(), &bluetoothdevice::rrIntervalReceived);
+#ifdef Q_OS_ANDROID
+    if (b.name().startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive)) {
+        heartRateBelt->preserveSharedMeasurement(androidHasConnectedGattDevice(b.address().toString()));
+    }
+#endif
     heartRateBelt->deviceDiscovered(b);
 
     // "connected!" waits for the first heart rate: a watch accepts the connection even when it does not
@@ -4718,6 +4742,21 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
         }
     }
 
+#ifdef Q_OS_ANDROID
+    // An already connected KW66 can stop advertising while Android still allows another GATT client.
+    const QString cachedName = settings.value(QZSettings::hrm_lastdevice_name).toString();
+    const QBluetoothAddress cachedAddress(settings.value(QZSettings::hrm_lastdevice_address).toString());
+    if (!silentSameSensor && cachedName.startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive) &&
+        !cachedAddress.isNull()) {
+        QBluetoothDeviceInfo cachedDevice(cachedAddress, cachedName, 0);
+        cachedDevice.setCoreConfigurations(QBluetoothDeviceInfo::LowEnergyCoreConfiguration);
+        if (isChosen(cachedDevice) && androidHasConnectedGattDevice(cachedAddress.toString())) {
+            connectHeartRateBelt(cachedDevice);
+            return;
+        }
+    }
+#endif
+
     hrmDiscoveryAgent = new QBluetoothDeviceDiscoveryAgent(this);
     hrmDiscoveryName = heartRateBeltName;
     hrmDiscoveryAddress = address;
@@ -4764,6 +4803,15 @@ void bluetooth::startHeartRateBeltScan(QBluetoothDeviceDiscoveryAgent *agent) {
     }
     scanStartsMs.append(now);
     agent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
+}
+
+void bluetooth::disconnectHeartRateSensor() {
+    heartRateSensorScanTimer.stop();
+    stopHeartRateBeltDiscovery();
+    if (heartRateBelt) {
+        heartRateBelt->disconnect();
+        heartRateBelt->disconnectForGood();
+    }
 }
 
 void bluetooth::stopHeartRateBeltDiscovery() {

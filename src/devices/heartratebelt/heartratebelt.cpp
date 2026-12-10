@@ -105,7 +105,7 @@ void heartratebelt::disconnectForGood() {
 
 void heartratebelt::stopGloryFitMeasurement() {
     gloryFitStartTimer.stop();
-    if (gloryFitMeasuring && gattCommunicationChannelService &&
+    if (!sharedMeasurement && gloryFitMeasuring && gattCommunicationChannelService &&
         gattCommunicationChannelService->state() == QLowEnergyService::ServiceDiscovered) {
         gattCommunicationChannelService->writeCharacteristic(
             gloryFitCommand, QByteArray::fromHex("e500"), gloryFitWriteMode);
