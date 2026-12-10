@@ -1,6 +1,9 @@
 name: EL520 health counter checks
 
 on:
+  push:
+    branches:
+      - feature/health-connect-elliptical-steps
   pull_request:
     paths:
       - 'src/android/java/org/cagnulen/qdomyoszwift/Elliptical*.java'
