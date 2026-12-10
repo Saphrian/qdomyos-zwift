@@ -24,6 +24,22 @@ public final class EllipticalWorkoutBridge {
         lastRevolutions = 0;
     }
 
+    /**
+     * Called by the native elliptical metrics loop. Begin a session on the first
+     * positive RPM; zero cadence alone must not create an empty workout.
+     */
+    public static synchronized void onEllipticalCadence(double revolutionsPerMinute) {
+        if (!Double.isFinite(revolutionsPerMinute) || revolutionsPerMinute < 0 ||
+                revolutionsPerMinute > 250) return;
+        if (startedEpochMs < 0 && revolutionsPerMinute > 0) startWorkout();
+        updateCadence(revolutionsPerMinute);
+    }
+
+    public static synchronized void finishOnStatsReset(double distanceKm, double caloriesKcal) {
+        if (startedEpochMs < 0) return;
+        finishWorkout(distanceKm * 1000.0, caloriesKcal);
+    }
+
     public static synchronized void updateCadence(double revolutionsPerMinute) {
         if (startedEpochMs < 0) return;
         counter.sample(SystemClock.elapsedRealtime(), revolutionsPerMinute);
