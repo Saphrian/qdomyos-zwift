@@ -1,0 +1,57 @@
+package org.cagnulen.qdomyoszwift;
+
+import android.os.SystemClock;
+
+/**
+ * Java bridge for Qt/JNI. Call startWorkout at the beginning of an EL520 workout,
+ * updateCadence from actual EL520 cadence (RPM), and finishWorkout at the end.
+ * This class does not write walking steps to Health Connect.
+ */
+public final class EllipticalWorkoutBridge {
+    private static final EllipticalRevolutionCounter counter = new EllipticalRevolutionCounter();
+    private static long startedEpochMs = -1;
+    private static long lastEndEpochMs = -1;
+    private static long lastRevolutions = 0;
+    private static double lastDistanceMeters = 0;
+    private static double lastCaloriesKcal = 0;
+
+    private EllipticalWorkoutBridge() {}
+
+    public static synchronized void startWorkout() {
+        counter.reset();
+        startedEpochMs = System.currentTimeMillis();
+        lastEndEpochMs = -1;
+        lastRevolutions = 0;
+    }
+
+    public static synchronized void updateCadence(double revolutionsPerMinute) {
+        if (startedEpochMs < 0) return;
+        counter.sample(SystemClock.elapsedRealtime(), revolutionsPerMinute);
+    }
+
+    public static synchronized long currentRevolutions() {
+        return startedEpochMs < 0 ? lastRevolutions : counter.getCompletedRevolutions();
+    }
+
+    /** Returns the completed workout key, or empty string if no workout was active. */
+    public static synchronized String finishWorkout(double distanceMeters, double caloriesKcal) {
+        if (startedEpochMs < 0) return "";
+        long end = Math.max(startedEpochMs + 1, System.currentTimeMillis());
+        lastRevolutions = counter.getCompletedRevolutions();
+        lastDistanceMeters = distanceMeters;
+        lastCaloriesKcal = caloriesKcal;
+        EllipticalHealthPolicy.Session session = new EllipticalHealthPolicy.Session(
+                startedEpochMs, end, lastRevolutions, distanceMeters, caloriesKcal);
+        lastEndEpochMs = end;
+        startedEpochMs = -1;
+        return EllipticalHealthPolicy.clientRecordId(session);
+    }
+
+    public static synchronized long lastWorkoutRevolutions() {
+        return lastRevolutions;
+    }
+
+    public static synchronized long lastWorkoutEndEpochMs() {
+        return lastEndEpochMs;
+    }
+}
