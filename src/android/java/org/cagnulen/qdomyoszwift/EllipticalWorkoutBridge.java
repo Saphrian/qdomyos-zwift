@@ -36,6 +36,11 @@ public final class EllipticalWorkoutBridge {
     /** Returns the completed workout key, or empty string if no workout was active. */
     public static synchronized String finishWorkout(double distanceMeters, double caloriesKcal) {
         if (startedEpochMs < 0) return "";
+        if (!Double.isFinite(distanceMeters) || distanceMeters < 0 ||
+                !Double.isFinite(caloriesKcal) || caloriesKcal < 0) {
+            // Reject invalid device metrics without terminating the active workout.
+            return "";
+        }
         long end = Math.max(startedEpochMs + 1, System.currentTimeMillis());
         lastRevolutions = counter.getCompletedRevolutions();
         lastDistanceMeters = distanceMeters;
