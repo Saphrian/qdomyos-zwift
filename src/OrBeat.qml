@@ -260,7 +260,7 @@ Rectangle {
     component Digital: Canvas {
         id: display
         property string text: "—"
-        property color ink: panel.blue
+        property color ink: "#3896ff"
         property int pixels: 32
         readonly property real units: measure(text)
         function measure(value) {
@@ -284,7 +284,13 @@ Rectangle {
             var scale = Math.min((width - 4) / units, (height - 4) / 92, pixels / 92)
             ctx.translate((width - units * scale) / 2, (height - 92 * scale) / 2)
             ctx.scale(scale, scale)
-            ctx.fillStyle = ink
+            var neon = ctx.createLinearGradient(0, 0, 0, 92)
+            neon.addColorStop(0, "#75baff")
+            neon.addColorStop(0.33, ink)
+            neon.addColorStop(1, "#2985ff")
+            ctx.fillStyle = neon
+            ctx.shadowColor = "#1c78ff"
+            ctx.shadowBlur = 4
             var masks = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111]
             var pieces = [
                 [9,1, 47,1, 53,7, 47,13, 9,13, 3,7],
@@ -333,12 +339,12 @@ Rectangle {
         property string value: "—"
         property string caption
         Layout.fillWidth: true
-        Layout.preferredHeight: 67
+        Layout.preferredHeight: 72
         Column {
             anchors.centerIn: parent
             width: parent.width - 8
             spacing: 2
-            Digital { width: parent.width; text: parent.parent.value.split(" ")[0]; pixels: 31 }
+            Digital { width: parent.width; text: parent.parent.value.split(" ")[0]; pixels: 38 }
             Label {
                 width: parent.width
                 text: parent.parent.caption + (parent.parent.value.includes(" ") ? " · " + parent.parent.value.split(" ")[1] : "")
@@ -505,7 +511,7 @@ Rectangle {
                 Digital {
                     Layout.fillWidth: true
                     text: clock(seconds)
-                    pixels: 40
+                    pixels: 46
                 }
                 RowLayout {
                     Layout.fillWidth: true
