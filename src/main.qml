@@ -25,7 +25,7 @@ ApplicationWindow {
     visibility: Qt.platform.os === "ios" && uiLookSettings.ui_modern ? Window.FullScreen : Qt.WindowFullScreen
     visible: true
 	 objectName: "stack"
-    title: Qt.platform.os === "ios" ? "" : qsTr("qDomyos-Zwift")
+    title: Qt.platform.os === "ios" ? "" : (orBeatShown ? "OrBeat" : qsTr("qDomyos-Zwift"))
 
     // Force update on orientation change
     property int currentOrientation: Screen.orientation

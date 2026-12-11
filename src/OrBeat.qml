@@ -20,8 +20,10 @@ Rectangle {
     property bool distanceGoal: false
     property real target: 0
     property real seconds: 0
-    property real baselineDistance: 0
-    property real baselineCalories: 0
+    property real distance: 0
+    property real calories: 0
+    property real lastDistance: NaN
+    property real lastCalories: NaN
     property real progress: 0
     property double lastTick: 0
     property double coolUntil: 0
@@ -41,8 +43,6 @@ Rectangle {
         { name: "SOFT", levels: [2,2,2,2,2,2,2,2] },
         { name: "PERF 01", levels: [4,12,4,12,4,12,4,12] }
     ]
-    readonly property real distance: Math.max(0, (metrics.distance || 0) - baselineDistance)
-    readonly property real calories: Math.max(0, (metrics.calories || 0) - baselineCalories)
     color: "#040507"
 
     function clock(secondsValue) {
@@ -77,8 +77,10 @@ Rectangle {
         target = distanceGoal ? goal : goal * 60
         backend.orBeatBegin()
         metrics = backend.orBeatMetrics()
-        baselineDistance = metrics.distance || 0
-        baselineCalories = metrics.calories || 0
+        distance = 0
+        calories = 0
+        lastDistance = metrics.distance || 0
+        lastCalories = metrics.calories || 0
         progress = 0
         seconds = 0
         step = 0
@@ -116,8 +118,10 @@ Rectangle {
         selection = null
         seconds = 0
         samples = []
-        baselineDistance = metrics.distance || 0
-        baselineCalories = metrics.calories || 0
+        distance = 0
+        calories = 0
+        lastDistance = metrics.distance || 0
+        lastCalories = metrics.calories || 0
     }
 
     function coolDown(now) {
@@ -150,10 +154,25 @@ Rectangle {
             }
             if (!metrics.connected) {
                 isMoving = false
+                lastDistance = NaN
+                lastCalories = NaN
                 if (phase === "program") needsResume = true
                 return
             }
-            if (needsResume) return
+            if (needsResume || endDialog.opened) {
+                isMoving = false
+                lastDistance = metrics.distance || 0
+                lastCalories = metrics.calories || 0
+                return
+            }
+            const rawDistance = metrics.distance || 0
+            const rawCalories = metrics.calories || 0
+            if (metrics.active && isFinite(lastDistance) && rawDistance >= lastDistance)
+                distance += rawDistance - lastDistance
+            if (metrics.active && isFinite(lastCalories) && rawCalories >= lastCalories)
+                calories += rawCalories - lastCalories
+            lastDistance = rawDistance
+            lastCalories = rawCalories
             const moving = metrics.active && (metrics.speed > 0 || metrics.cadence > 0)
             if (moving) {
                 if (isMoving) seconds += dt
@@ -393,7 +412,7 @@ Rectangle {
                 ActionButton {
                     visible: needsResume
                     Layout.fillWidth: true
-                    enabled: metrics.connected
+                    enabled: metrics.connected === true
                     text: metrics.connected ? qsTr("Wznów program") : qsTr("EL520 rozłączony")
                     onClicked: {
                         needsResume = false
@@ -525,7 +544,32 @@ Rectangle {
         modal: true
         title: qsTr("Programy")
         ColumnLayout {
-            ComboBox { Layout.fillWidth: true; model: profiles; textRole: "name"; onActivated: candidate = currentIndex }
+            ComboBox {
+                Layout.fillWidth: true
+                model: profiles
+                textRole: "name"
+                currentIndex: candidate
+                onActivated: candidate = currentIndex
+            }
+            Canvas {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 65
+                property int selectedProgram: candidate
+                onSelectedProgramChanged: requestPaint()
+                onWidthChanged: requestPaint()
+                onHeightChanged: requestPaint()
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.reset()
+                    const levels = profiles[selectedProgram].levels
+                    const segment = width / levels.length
+                    ctx.fillStyle = panel.blue
+                    for (let i = 0; i < levels.length; ++i) {
+                        const bar = height * levels[i] / 15
+                        ctx.fillRect(i * segment + 2, height - bar, Math.max(0, segment - 4), bar)
+                    }
+                }
+            }
             ComboBox { id: goalKind; Layout.fillWidth: true; model: [qsTr("Czas (min)"), qsTr("Dystans (km)")]; onActivated: amount.text = currentIndex === 0 ? "30" : "5" }
             TextField {
                 id: amount
