@@ -857,6 +857,14 @@ class homeform : public QObject {
     Q_INVOKABLE void handleOAuthCallbackFromQml(const QString &callbackUrl);
     Q_INVOKABLE void selectGymModeDevice(const QString &deviceName);
     Q_INVOKABLE bool hasConnectedDevice() const;
+    Q_INVOKABLE QVariantMap orBeatMetrics();
+    Q_INVOKABLE void orBeatBegin();
+    Q_INVOKABLE bool orBeatResistance(int level);
+    Q_INVOKABLE void orBeatFreezeSession();
+    Q_INVOKABLE void orBeatFinish(const QString &name, bool save);
+    Q_INVOKABLE int orBeatExportStatus();
+    Q_INVOKABLE void orBeatRetryExport();
+
     // Contextual support: check the actual link state, not merely whether an object exists.
     Q_INVOKABLE bool supportDeviceConnected() const;
     Q_INVOKABLE bool supportMetricsActive() const;
@@ -1405,6 +1413,10 @@ public:
     QString lastTrainProgramFileSaved = QLatin1String("");
 
     // Perceived exertion (RPE, 0-10) and feel (0-100) entered in the post-workout popup; -1 means not set
+    bool m_orBeatStop = false;
+    bool m_orBeatFinalized = false;
+    QString m_orBeatExportName;
+    QList<SessionLine> m_orBeatFrozenSession;
     int m_workoutRpe = -1;
     int m_workoutFeel = -1;
 

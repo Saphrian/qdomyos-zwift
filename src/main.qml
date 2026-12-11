@@ -230,6 +230,7 @@ ApplicationWindow {
     // rootItem comes from homeform, created only after this file is loaded (main.cpp): for about
     // a second the bindings on it fail and keep their defaults - every header button shown in a
     // squashed bar. The header and the page wait for it
+    property bool orBeatShown: Qt.platform.os === "android"
     readonly property bool rootReady: typeof rootItem !== "undefined" && rootItem !== null
 
     Settings {
@@ -1734,7 +1735,8 @@ ApplicationWindow {
         Material.elevation: window.ui.modern ? 0 : 4
         id: headerToolbar
         // Opacity, not visible: some pages set headerToolbar.visible themselves
-        opacity: window.rootReady ? 1 : 0
+        opacity: window.rootReady && !window.orBeatShown ? 1 : 0
+        enabled: !window.orBeatShown
         property bool settingsPageActive: stackView.currentItem && typeof stackView.currentItem.showSettingsSearch === "function"
         // The map, video and chart buttons: everywhere in the classic look, on the home page only
         // in the modern one, and not in its edit mode of the tiles (Done only)
@@ -1822,6 +1824,19 @@ ApplicationWindow {
         }
 
         ToolButton {
+            anchors.left: toolButton.right
+            anchors.top: toolButton.top
+            anchors.topMargin: 1
+            id: orBeatReturn
+            width: 40
+            height: 38
+            visible: Qt.platform.os === "android" && !window.orBeatShown && stackView.depth === 1
+            Accessible.name: qsTr("Wróć do OrBeat")
+            onClicked: window.orBeatShown = true
+            OrBeatLogo { anchors.centerIn: parent; width: 28; height: 25 }
+        }
+
+        ToolButton {
             id: toolButtonFloating
             Accessible.name: OS_VERSION === "iOS" ? qsTr("Floating Metrics (Picture in Picture)") : (window.ui.modern ? qsTr("Floating window") : text)
             icon.source: window.ui.modern ? "" : "icons/icons/mini-display.png"
@@ -1835,7 +1850,7 @@ ApplicationWindow {
             }
             onClicked: toggleFloating()
             Accessible.onPressAction: toggleFloating()
-            anchors.left: toolButton.right
+            anchors.left: orBeatReturn.visible ? orBeatReturn.right : toolButton.right
             // The header is as tall as the back arrow, which grows with the text size (iOS):
             // the icon buttons stay in its middle, in line with the arrow and the title
             anchors.verticalCenter: parent.verticalCenter
@@ -2958,8 +2973,20 @@ ApplicationWindow {
         Accessible.ignored: true
         opacity: window.rootReady ? 1 : 0
 
+        OrBeat {
+            anchors.fill: parent
+            anchors.topMargin: getTopPadding()
+            anchors.bottomMargin: getBottomPadding()
+            anchors.leftMargin: getLeftPadding()
+            anchors.rightMargin: getRightPadding()
+            visible: window.orBeatShown
+            backend: window.rootReady ? rootItem : null
+            onShowQz: window.orBeatShown = false
+        }
+
         StackView {
             id: stackView
+            visible: !window.orBeatShown
             initialItem: "Home.qml"
             // The home page has no load and save buttons, whichever way it is reached (a profile
             // saved, a settings file loaded): with them shown the lock, map, video and chart hide

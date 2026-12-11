@@ -7108,6 +7108,7 @@ void homeform::Start_inner(bool send_event_to_device) {
 
                 bluetoothManager->device()->clearStats();
             }
+            m_orBeatFinalized = false;
             Session.clear();
             chartImagesFilenames.clear();
             mailSent = false;
@@ -7293,13 +7294,13 @@ void homeform::Stop() {
     emit workoutEventStateChanged(bluetoothdevice::STOPPED);
 
     // Save session as training program only if it's not a Peloton workout
-    if (!(pelotonHandler && !pelotonHandler->current_ride_id.isEmpty())) {
+    if (!m_orBeatStop && !(pelotonHandler && !pelotonHandler->current_ride_id.isEmpty())) {
         saveSessionAsTrainingProgram();
     }
 
     m_workoutRpe = -1;
     m_workoutFeel = -1;
-    if (!settings.value(QZSettings::rpe_feel_popup_enabled, QZSettings::default_rpe_feel_popup_enabled).toBool()) {
+    if (!m_orBeatStop && !settings.value(QZSettings::rpe_feel_popup_enabled, QZSettings::default_rpe_feel_popup_enabled).toBool()) {
         // Popup disabled: save (and upload) the FIT file right away, as before.
         fit_save_clicked();
     }
@@ -11188,8 +11189,84 @@ void homeform::saveSessionAsTrainingProgram() {
     }
 }
 
+QVariantMap homeform::orBeatMetrics() {
+    auto *device = bluetoothManager ? bluetoothManager->device() : nullptr;
+    auto *belt = bluetoothManager ? bluetoothManager->heartRateDevice() : nullptr;
+    return {
+        {QStringLiteral("connected"), device && device->connected()},
+        {QStringLiteral("supported"), device && device->deviceType() == ELLIPTICAL},
+        {QStringLiteral("beltConnected"), belt && belt->connected()},
+        {QStringLiteral("active"), !stopped && !paused},
+        {QStringLiteral("speed"), device ? device->currentSpeed().value() : 0.0},
+        {QStringLiteral("cadence"), device ? device->currentCadence().value() : 0.0},
+        {QStringLiteral("resistance"), device ? device->currentResistance().value() : 0.0},
+        {QStringLiteral("heart"), device ? device->currentHeart().value() : 0.0},
+        {QStringLiteral("distance"), device ? device->odometer() : 0.0},
+        {QStringLiteral("calories"), device ? device->calories().value() : 0.0}
+    };
+}
+
+void homeform::orBeatBegin() {
+    m_orBeatFrozenSession.clear();
+    if (stopped || paused)
+        Start();
+}
+
+bool homeform::orBeatResistance(int level) {
+    auto *device = bluetoothManager ? bluetoothManager->device() : nullptr;
+    if (!device || !device->connected() || device->deviceType() != ELLIPTICAL)
+        return false;
+    auto *trainer = static_cast<elliptical *>(device);
+    trainer->changeResistance(qBound(1, level, 15) - trainer->gears());
+    return true;
+}
+
+void homeform::orBeatFreezeSession() { m_orBeatFrozenSession = Session; }
+
+void homeform::orBeatFinish(const QString &name, bool save) {
 #ifdef Q_OS_ANDROID
-static void healthConnectWriteWorkout(const QList<SessionLine> &session, bluetoothdevice *dev, const QString &workoutName) {
+    QAndroidJniObject::callStaticMethod<void>(
+        "org/cagnulen/qdomyoszwift/HealthConnectHelper", "resetOrBeatExport", "()V");
+#endif
+    m_orBeatStop = true;
+    Stop();
+    m_orBeatStop = false;
+    if (!m_orBeatFrozenSession.isEmpty())
+        Session.swap(m_orBeatFrozenSession);
+    m_orBeatFrozenSession.clear();
+    if (save && !Session.isEmpty()) {
+        m_orBeatExportName = name.isEmpty() ? QStringLiteral("OrBeat") : name;
+        fit_save_clicked();
+        m_orBeatExportName.clear();
+    }
+    Session.clear();
+    m_orBeatFinalized = true;
+}
+
+int homeform::orBeatExportStatus() {
+#ifdef Q_OS_ANDROID
+    return QAndroidJniObject::callStaticMethod<jint>(
+        "org/cagnulen/qdomyoszwift/HealthConnectHelper", "orBeatExportStatus", "()I");
+#else
+    return -1;
+#endif
+}
+
+void homeform::orBeatRetryExport() {
+#ifdef Q_OS_ANDROID
+    const auto activity = QAndroidJniObject::callStaticObjectMethod(
+        "org/qtproject/qt5/android/QtNative", "activity", "()Landroid/app/Activity;");
+    if (activity.isValid()) {
+        QAndroidJniObject::callStaticMethod<void>(
+            "org/cagnulen/qdomyoszwift/HealthConnectHelper", "retryOrBeatExport",
+            "(Landroid/content/Context;)V", activity.object<jobject>());
+    }
+#endif
+}
+
+#ifdef Q_OS_ANDROID
+static void healthConnectWriteWorkout(const QList<SessionLine> &session, bluetoothdevice *dev, const QString &workoutName,
+                                     bool tracked) {
     if (!dev || session.isEmpty()) {
         return;
     }
@@ -11255,7 +11332,7 @@ static void healthConnectWriteWorkout(const QList<SessionLine> &session, bluetoo
         QAndroidJniObject::fromString(QString::fromUtf8(QJsonDocument(samples).toJson(QJsonDocument::Compact)));
 
     QAndroidJniObject::callStaticMethod<void>(
-        "org/cagnulen/qdomyoszwift/HealthConnectHelper", "writeWorkoutJson",
+        "org/cagnulen/qdomyoszwift/HealthConnectHelper", tracked ? "writeOrBeatWorkoutJson" : "writeWorkoutJson",
         "(Landroid/content/Context;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)V",
         activity.object<jobject>(), jTitle.object<jstring>(), static_cast<jint>(dev->deviceType()),
         jDeviceName.object<jstring>(), jSamplesJson.object<jstring>());
@@ -11263,6 +11340,8 @@ static void healthConnectWriteWorkout(const QList<SessionLine> &session, bluetoo
 #endif
 
 void homeform::fit_save_clicked() {
+    if (m_orBeatFinalized && Session.isEmpty())
+        return;
 
     QString path = getWritableAppDir();
     bluetoothdevice *dev = bluetoothManager->device();
@@ -11310,7 +11389,8 @@ void homeform::fit_save_clicked() {
         }
 
 #ifdef Q_OS_ANDROID
-        healthConnectWriteWorkout(Session, dev, workoutName);
+        healthConnectWriteWorkout(Session, dev, m_orBeatExportName.isEmpty() ? workoutName : m_orBeatExportName,
+                                  !m_orBeatExportName.isEmpty());
 #endif
 
         QSettings settings;

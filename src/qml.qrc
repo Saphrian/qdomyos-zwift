@@ -2,6 +2,8 @@
     <qresource prefix="/">
         <file>HomeForm.ui.qml</file>
         <file>main.qml</file>
+        <file>OrBeat.qml</file>
+        <file>OrBeatLogo.qml</file>
         <file>SupportHelpButton.qml</file>
         <file>EmailValidator.qml</file>
         <file>SettingsNumberField.qml</file>

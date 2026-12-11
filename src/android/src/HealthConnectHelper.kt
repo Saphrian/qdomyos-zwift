@@ -73,18 +73,74 @@ class HealthConnectHelper {
             }
         }
 
+        private data class OrBeatExport(
+            val title: String?, val deviceType: Int, val deviceName: String?, val samplesJson: String?
+        )
+
+        @Volatile private var orBeatStatus = -1
+        private var orBeatExport: OrBeatExport? = null
+        private var orBeatAttempt = 0
+
+        @JvmStatic
+        @Synchronized
+        fun resetOrBeatExport() {
+            orBeatAttempt++
+            orBeatExport = null
+            orBeatStatus = -1
+        }
+
+        @JvmStatic
+        fun orBeatExportStatus() = orBeatStatus
+
+        @JvmStatic
+        @Synchronized
+        fun writeOrBeatWorkoutJson(context: Context?, title: String?, deviceType: Int, deviceName: String?, samplesJson: String?) {
+            orBeatExport = OrBeatExport(title, deviceType, deviceName, samplesJson)
+            runOrBeatExport(context)
+        }
+
+        @JvmStatic
+        @Synchronized
+        fun retryOrBeatExport(context: Context?) {
+            if (orBeatStatus == -1) runOrBeatExport(context)
+        }
+
+        private fun runOrBeatExport(context: Context?) {
+            val workout = orBeatExport ?: return
+            val attempt = ++orBeatAttempt
+            orBeatStatus = 0
+            exportWorkout(context, workout.title, workout.deviceType, workout.deviceName, workout.samplesJson) { success ->
+                synchronized(this) {
+                    if (attempt == orBeatAttempt) {
+                        orBeatStatus = if (success) 1 else -1
+                        if (success) orBeatExport = null
+                    }
+                }
+            }
+        }
+
         @JvmStatic
         fun writeWorkoutJson(context: Context?, title: String?, deviceType: Int, deviceName: String?, samplesJson: String?) {
+            exportWorkout(context, title, deviceType, deviceName, samplesJson) {}
+        }
+
+        private fun exportWorkout(
+            context: Context?, title: String?, deviceType: Int, deviceName: String?,
+            samplesJson: String?, complete: (Boolean) -> Unit
+        ) {
             if (context == null || samplesJson.isNullOrEmpty()) {
+                complete(false)
                 return
             }
 
             if (Build.VERSION.SDK_INT < MIN_SUPPORTED_SDK) {
                 QLog.d(TAG, "Skipping Health Connect write: unsupported Android API ${Build.VERSION.SDK_INT}")
+                complete(false)
                 return
             }
 
             CoroutineScope(Dispatchers.IO).launch {
+                var success = false
                 try {
                     val appContext = context.applicationContext
                     if (HealthConnectClient.getSdkStatus(appContext, HEALTH_CONNECT_PROVIDER) != HealthConnectClient.SDK_AVAILABLE) {
@@ -116,9 +172,12 @@ class HealthConnectHelper {
                     }
 
                     client.insertRecords(records)
+                    success = true
                     QLog.d(TAG, "Health Connect workout written: ${records.size} records")
                 } catch (t: Throwable) {
                     QLog.w(TAG, "Health Connect workout write failed", t)
+                } finally {
+                    complete(success)
                 }
             }
         }
