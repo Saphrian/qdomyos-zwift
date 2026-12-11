@@ -2568,11 +2568,6 @@ ApplicationWindow {
                 width: parent.width
                 onClicked: drawerAction("history")
             }
-                ItemDelegate {
-                    text: qsTr("Swag Bag")
-                    width: parent.width
-                    onClicked: drawerAction("swagbag")
-                }
 
                 ItemDelegate {
                     text: qsTr("Charts")
@@ -2622,23 +2617,6 @@ ApplicationWindow {
                     text: qsTr("Wizard")
                     width: parent.width
                     onClicked: drawerAction("wizard")
-                }
-                ItemDelegate {
-                    id: help
-                    text: qsTr("Help")
-                    width: parent.width
-                    onClicked: drawerAction("help")
-                }
-                ItemDelegate {
-                    id: community
-                    text: qsTr("Community")
-                    width: parent.width
-                    onClicked: drawerAction("community")
-                }
-                ItemDelegate {
-                    text: qsTr("Credits")
-                    width: parent.width
-                    onClicked: drawerAction("credits")
                 }
                 ItemDelegate {
                     text: qsTr("Quit")
@@ -2762,15 +2740,12 @@ ApplicationWindow {
                     // 132 at 100 %: the chip and the header move down as the text grows
                     height: profileChip.y + profileChip.height + 14
 
-                    Image {
+                    OrBeatLogo {
                         id: drawerLogo
                         x: 24
                         y: 22
                         width: 44
                         height: 44
-                        source: "qrc:/inner_templates/chartjs/qzlogo.png"
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
                     }
                     Label {
                         id: drawerAppName
@@ -2779,7 +2754,7 @@ ApplicationWindow {
                         anchors.right: parent.right
                         anchors.rightMargin: 16
                         y: drawerLogo.y + 1
-                        text: "QZ Fitness"
+                        text: "OrBeat"
                         font.pixelSize: window.ui.fontTitle
                         font.weight: Font.DemiBold
                         color: window.ui.textMain
@@ -2903,10 +2878,6 @@ ApplicationWindow {
                 Loader { property string title: qsTr("App"); sourceComponent: drawerSectionHeader }
                 UiDrawerItem { text: qsTr("Settings"); iconName: "settings"; onClicked: drawerAction("settings") }
                 UiDrawerItem { text: qsTr("Wizard"); iconName: "rocket_launch"; onClicked: drawerAction("wizard") }
-                UiDrawerItem { text: qsTr("Swag Bag"); iconName: "redeem"; onClicked: drawerAction("swagbag") }
-                UiDrawerItem { text: qsTr("Help"); iconName: "help"; external: true; onClicked: drawerAction("help") }
-                UiDrawerItem { text: qsTr("Community"); iconName: "groups"; external: true; onClicked: drawerAction("community") }
-                UiDrawerItem { text: qsTr("Credits"); iconName: "info"; onClicked: drawerAction("credits") }
                 UiDrawerItem { text: qsTr("Quit"); iconName: "power_settings_new"; visible: OS_VERSION === "Other"; onClicked: drawerAction("quit") }
 
                 Rectangle { x: 28; width: parent.width - 56; height: 1; color: window.ui.outline; opacity: 0.6 }
@@ -3105,7 +3076,7 @@ ApplicationWindow {
 
         SupportHelpButton {
             id: supportHelpButton
-            activeOnHome: window.rootReady && stackView.depth === 1 && !window.lockTiles
+            activeOnHome: window.rootReady && !window.orBeatShown && stackView.depth === 1 && !window.lockTiles
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: 16 + window.getRightPadding()

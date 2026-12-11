@@ -1,17 +1,36 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import Qt.labs.settings 1.1
 
 Rectangle {
     id: panel
     required property var backend
     signal showQz()
-    readonly property color blue: "#159bff"
+    readonly property color blue: "#2583ff"
     readonly property color yellow: "#ffda25"
+    property var resistanceTrace: []
+    readonly property real heartPercent: metrics.heart > 0 && preferences.age > 0
+                                         ? 100 * metrics.heart / (208 - 0.7 * preferences.age) : 0
+    readonly property int zone: heartPercent < 50 ? 0 : Math.min(5, Math.floor(heartPercent / 10) - 4)
+    readonly property var zoneNames: [
+        qsTr("Poniżej strefy treningowej"), qsTr("Bardzo niska intensywność"),
+        qsTr("Niska intensywność"), qsTr("Umiarkowana intensywność"),
+        qsTr("Wysoka intensywność"), qsTr("Bardzo wysoka intensywność")
+    ]
+    readonly property var zoneColors: ["#323b4a", "#075cfa", "#0ae253", "#ffda25", "#ff7919", "#ff1515"]
+    Settings {
+        id: preferences
+        property int age: 35
+        property int orBeatLastProgram: 0
+        property bool orBeatLastDistance: false
+        property string orBeatLastGoal: "30"
+    }
     property var metrics: ({})
     property string phase: "dashboard"
     property var selection: null
-    property int candidate: 0
+    property int candidate: Math.max(0, Math.min(profiles.length - 1, preferences.orBeatLastProgram))
+    property bool candidateDistance: preferences.orBeatLastDistance
     property int offset: 0
     property int step: -1
     property int previousResistance: 0
@@ -68,12 +87,21 @@ Rectangle {
         }
     }
 
+    function validGoal() {
+        const goal = Number(amount.text.replace(",", "."))
+        return isFinite(goal) && goal > 0 && (candidateDistance || (Number.isInteger(goal) && goal <= 999))
+    }
+
     function begin() {
         const goal = Number(amount.text.replace(",", "."))
-        if (!(goal > 0 && isFinite(goal)) || !metrics.connected || !metrics.supported)
+        if (!validGoal() || !metrics.connected || !metrics.supported)
             return
         selection = profiles[candidate]
-        distanceGoal = goalKind.currentIndex === 1
+        distanceGoal = candidateDistance
+        preferences.orBeatLastProgram = candidate
+        preferences.orBeatLastDistance = candidateDistance
+        preferences.orBeatLastGoal = amount.text
+        resistanceTrace = []
         target = distanceGoal ? goal : goal * 60
         backend.orBeatBegin()
         metrics = backend.orBeatMetrics()
@@ -116,6 +144,8 @@ Rectangle {
         exportStatus = backend.orBeatExportStatus()
         phase = save ? "summary" : "dashboard"
         selection = null
+        resistanceTrace = []
+        lastSample = 0
         seconds = 0
         samples = []
         distance = 0
@@ -182,8 +212,13 @@ Rectangle {
                 }
             }
             isMoving = moving
-            if (phase !== "program") return
             const current = Math.round(metrics.resistance || 0)
+            if (phase !== "program") {
+                const last = resistanceTrace[resistanceTrace.length - 1]
+                if (current > 0 && (!last || last.level !== current))
+                    resistanceTrace = resistanceTrace.concat([{ time: seconds, level: current }]).slice(-2048)
+                return
+            }
             if (expectedResistance && (current === expectedResistance || now >= pendingUntil)) {
                 previousResistance = current
                 expectedResistance = 0
@@ -222,26 +257,113 @@ Rectangle {
             GradientStop { position: 1; color: "#050609" }
         }
     }
+    component Digital: Canvas {
+        id: display
+        property string text: "—"
+        property color ink: panel.blue
+        property int pixels: 32
+        readonly property real units: measure(text)
+        function measure(value) {
+            var widthUnits = 0
+            for (var i = 0; i < value.length; ++i)
+                widthUnits += value[i] === "1" ? 22 : ":., /".indexOf(value[i]) >= 0 ? 24 : 62
+            return widthUnits
+        }
+        implicitHeight: pixels + 4
+        implicitWidth: units * pixels / 92 + 4
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+        onTextChanged: requestPaint()
+        onInkChanged: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.reset()
+            if (!units || width < 4 || height < 4) return
+            var scale = Math.min((width - 4) / units, (height - 4) / 92, pixels / 92)
+            ctx.translate((width - units * scale) / 2, (height - 92 * scale) / 2)
+            ctx.scale(scale, scale)
+            ctx.fillStyle = ink
+            var masks = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111]
+            var pieces = [
+                [9,1, 47,1, 53,7, 47,13, 9,13, 3,7],
+                [49,15, 55,9, 55,41, 49,47, 43,41, 43,21],
+                [49,49, 55,55, 55,82, 49,88, 43,82, 43,55],
+                [9,79, 47,79, 53,85, 47,91, 9,91, 3,85],
+                [7,49, 13,55, 13,76, 7,82, 1,76, 1,55],
+                [7,10, 13,16, 13,38, 7,44, 1,38, 1,16],
+                [10,40, 45,40, 51,46, 45,52, 10,52, 4,46]
+            ]
+            for (var i = 0; i < text.length; ++i) {
+                var ch = text[i]
+                if (":., /".indexOf(ch) >= 0) {
+                    if (ch === ":") ctx.fillRect(7, 26, 10, 10)
+                    if (ch === ":" || ch === "." || ch === ",") ctx.fillRect(7, 69, 10, 10)
+                    if (ch === ",") ctx.fillRect(5, 76, 7, 7)
+                    if (ch === "/") {
+                        ctx.beginPath()
+                        ctx.moveTo(20, 15)
+                        ctx.lineTo(24, 15)
+                        ctx.lineTo(5, 79)
+                        ctx.lineTo(1, 79)
+                        ctx.fill()
+                    }
+                    ctx.translate(24, 0)
+                    continue
+                }
+                var mask = ch >= "0" && ch <= "9" ? masks[Number(ch)] : 64
+                if (ch === "1") ctx.translate(-40, 0)
+                for (var j = 0; j < pieces.length; ++j) {
+                    if (!(mask & (1 << j))) continue
+                    var points = pieces[j]
+                    ctx.beginPath()
+                    ctx.moveTo(points[0], points[1])
+                    for (var k = 2; k < points.length; k += 2)
+                        ctx.lineTo(points[k], points[k + 1])
+                    ctx.closePath()
+                    ctx.fill()
+                }
+                ctx.translate(62, 0)
+            }
+        }
+    }
+
     component Readout: PanelCard {
         property string value: "—"
         property string caption
         Layout.fillWidth: true
-        Layout.preferredHeight: 65
+        Layout.preferredHeight: 67
         Column {
             anchors.centerIn: parent
             width: parent.width - 8
             spacing: 2
-            Label { width: parent.width; text: parent.parent.value; color: "white"; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 24; font.bold: true; elide: Text.ElideRight }
-            Label { width: parent.width; text: parent.parent.caption; color: "#e1e6ef"; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12; elide: Text.ElideRight }
+            Digital { width: parent.width; text: parent.parent.value.split(" ")[0]; pixels: 31 }
+            Label {
+                width: parent.width
+                text: parent.parent.caption + (parent.parent.value.includes(" ") ? " · " + parent.parent.value.split(" ")[1] : "")
+                color: "#f1f3f8"
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: 14
+                elide: Text.ElideRight
+            }
         }
     }
     component ActionButton: Button {
         property bool prominent: false
-        implicitHeight: 44
-        palette.buttonText: "white"
+        implicitHeight: 50
+        contentItem: Text {
+            text: parent.text
+            color: parent.enabled ? "#ffffff" : "#b7c8e3"
+            font.pixelSize: 16
+            font.bold: true
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
         background: Rectangle {
             radius: 11
-            color: !parent.enabled ? "#252933" : parent.down ? "#193b68" : parent.prominent ? "#075ee5" : "#12151c"
+            color: !parent.enabled ? "#252933" : parent.down ? "#193b68" : parent.prominent ? "#075cf5" : "#12151c"
             border.color: parent.prominent ? "#2b9bff" : "#666d7c"
         }
     }
@@ -262,13 +384,13 @@ Rectangle {
         ColumnLayout {
             width: Math.min(540, Math.max(0, panel.width - 24))
             x: Math.max(0, (panel.width - 24 - width) / 2)
-            spacing: 9
+            spacing: 10
 
             RowLayout {
                 Layout.fillWidth: true
                 Label {
                     textFormat: Text.RichText
-                    text: '<font color="#ffda25">Or</font><font color="#159bff">Beat</font>'
+                    text: '<font color="#ffda25">Or</font><font color="#2583ff">Beat</font>'
                     font.pixelSize: 31
                     font.bold: true
                 }
@@ -294,7 +416,7 @@ Rectangle {
                 }
                 Item {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(210, panel.width * 0.48)
+                    Layout.preferredHeight: Math.min(240, panel.width * 0.52, panel.height * 0.26)
                     Canvas {
                         id: pulseArc
                         anchors.fill: parent
@@ -308,7 +430,7 @@ Rectangle {
                             const radius = Math.max(0, Math.min(width / 2, height / 2) - 13)
                             const start = Math.PI * .83
                             const span = Math.PI * 1.34
-                            ctx.lineWidth = 9
+                            ctx.lineWidth = 13
                             ctx.lineCap = "round"
                             ctx.beginPath()
                             ctx.arc(width / 2, height / 2, radius, start, start + span)
@@ -322,12 +444,68 @@ Rectangle {
                             }
                         }
                     }
-                    Column {
+                    Digital {
+                        id: pulseValue
                         anchors.centerIn: parent
-                        Label { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Tętno"); color: "white" }
-                        Label { anchors.horizontalCenter: parent.horizontalCenter; text: pulseArc.pulse > 0 ? Math.round(pulseArc.pulse) : "—"; color: panel.blue; font.bold: true; font.pixelSize: Math.min(68, panel.width * .15) }
-                        Label { anchors.horizontalCenter: parent.horizontalCenter; text: "BPM"; color: "white"; font.bold: true }
+                        width: parent.width * .56
+                        text: pulseArc.pulse > 0 ? String(Math.round(pulseArc.pulse)) : "—"
+                        pixels: Math.min(86, panel.width * .20, panel.height * .13)
                     }
+                    Label {
+                        anchors.horizontalCenter: pulseValue.horizontalCenter
+                        anchors.bottom: pulseValue.top
+                        text: qsTr("Tętno")
+                        color: "white"
+                    }
+                    Label {
+                        anchors.horizontalCenter: pulseValue.horizontalCenter
+                        anchors.top: pulseValue.bottom
+                        text: "BPM"
+                        color: panel.blue
+                        font.bold: true
+                        font.pixelSize: 16
+                    }
+                }
+                ColumnLayout {
+                    visible: heartPercent > 0
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Heading {
+                        font.pixelSize: 15
+                        text: zone === 0 ? "< 50%" : (zone + 4) * 10 + "–" + (zone + 5) * 10 + "%"
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 12
+                        Label {
+                            x: (parent.width - width) * Math.max(0, Math.min(1, (heartPercent - 50) / 50))
+                            text: "▼"
+                            color: "white"
+                            font.pixelSize: 13
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        color: zoneColors[zone]
+                        radius: 8
+                        Label {
+                            anchors.centerIn: parent
+                            width: parent.width - 12
+                            horizontalAlignment: Text.AlignHCenter
+                            font.bold: true
+                            font.pixelSize: 14
+                            elide: Text.ElideRight
+                            color: zone >= 2 && zone <= 4 ? "#101010" : "white"
+                            text: zone ? qsTr("Strefa %1 · %2").arg(zone).arg(zoneNames[zone]) : zoneNames[0]
+                        }
+                    }
+                }
+                Heading { text: qsTr("Czas treningu"); font.pixelSize: 14 }
+                Digital {
+                    Layout.fillWidth: true
+                    text: clock(seconds)
+                    pixels: 40
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -336,7 +514,7 @@ Rectangle {
                 }
                 PanelCard {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: panel.selection ? 143 : 53
+                    Layout.preferredHeight: Math.max(116, Math.min(185, panel.height * .19))
                     ColumnLayout {
                         anchors.fill: parent
                         anchors.margins: 7
@@ -344,23 +522,27 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true
                             Label { text: selection ? selection.name : qsTr("Swobodny"); color: "white"; font.bold: true }
-                            Label {
+                            Digital {
+                                visible: !!selection
                                 Layout.fillWidth: true
-                                color: "#dce6f7"
-                                horizontalAlignment: Text.AlignHCenter
-                                font.pixelSize: 12
-                                text: selection && distanceGoal ? decimal(distance) + " / " + decimal(target) + " km"
-                                                                 : clock(seconds) + (selection ? " / " + clock(target) : "")
+                                pixels: 19
+                                text: !selection ? "" : distanceGoal ? decimal(distance) + " / " + decimal(target)
+                                                                   : clock(seconds) + " / " + clock(target)
                             }
+                            Label { visible: !!selection && distanceGoal; text: "km"; color: "white" }
+                            Item { Layout.fillWidth: true; visible: !selection }
                             ActionButton { text: qsTr("Programy"); implicitHeight: 38; enabled: phase === "dashboard"; onClicked: profileDialog.open() }
                         }
                         Canvas {
-                            visible: !!selection
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             property real fraction: panel.progress
                             property int shift: panel.offset
                             property var profile: panel.selection
+                            property var history: panel.resistanceTrace
+                            property int elapsed: Math.floor(panel.seconds)
+                            onHistoryChanged: requestPaint()
+                            onElapsedChanged: requestPaint()
                             onFractionChanged: requestPaint()
                             onShiftChanged: requestPaint()
                             onProfileChanged: requestPaint()
@@ -369,7 +551,7 @@ Rectangle {
                             onPaint: {
                                 const ctx = getContext("2d")
                                 ctx.reset()
-                                if (!profile || width < 30 || height < 20) return
+                                if (width < 30 || height < 20) return
                                 const x = 25, w = width - 32, h = height - 19
                                 for (let i = 0; i < 4; ++i) {
                                     const level = [15,10,5,1][i]
@@ -383,6 +565,29 @@ Rectangle {
                                     ctx.lineTo(x + w, y)
                                     ctx.stroke()
                                 }
+                                if (!profile) {
+                                    if (!history.length) return
+                                    const startTime = history[0].time
+                                    const range = Math.max(1, elapsed - startTime)
+                                    ctx.beginPath()
+                                    let lastY = 4 + h * (15 - history[0].level) / 14
+                                    ctx.moveTo(x, lastY)
+                                    for (let point of history) {
+                                        const nextX = x + w * Math.min(1, (point.time - startTime) / range)
+                                        ctx.lineTo(nextX, lastY)
+                                        lastY = 4 + h * (15 - point.level) / 14
+                                        ctx.lineTo(nextX, lastY)
+                                    }
+                                    ctx.lineTo(x + w, lastY)
+                                    ctx.lineWidth = 3
+                                    ctx.strokeStyle = panel.blue
+                                    ctx.stroke()
+                                    ctx.fillStyle = "white"
+                                    ctx.fillText(clock(startTime), x, height - 1)
+                                    ctx.textAlign = "right"
+                                    ctx.fillText(clock(elapsed), x + w, height - 1)
+                                    return
+                                }
                                 const span = w / profile.levels.length
                                 ctx.beginPath()
                                 for (let j = 0; j < profile.levels.length; ++j) {
@@ -391,7 +596,7 @@ Rectangle {
                                     else ctx.lineTo(x + j * span, y)
                                     ctx.lineTo(x + (j + 1) * span, y)
                                 }
-                                ctx.lineWidth = 2
+                                ctx.lineWidth = 3
                                 ctx.strokeStyle = panel.blue
                                 ctx.stroke()
                                 const cursor = x + w * fraction
@@ -439,10 +644,10 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 20
                 Heading { text: qsTr("Schłodzenie"); Layout.topMargin: 24 }
-                Heading { text: clock(coolRemaining); color: panel.blue; font.pixelSize: 72 }
+                Digital { Layout.fillWidth: true; text: clock(coolRemaining); pixels: 82 }
                 Canvas {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 210
+                    Layout.preferredHeight: Math.max(155, panel.height * .34)
                     property real fraction: panel.coolProgress
                     onFractionChanged: requestPaint()
                     onWidthChanged: requestPaint()
@@ -461,25 +666,44 @@ Rectangle {
                         grad.addColorStop(.86, "#28abfa")
                         grad.addColorStop(1, "#286dff")
                         ctx.strokeStyle = grad
-                        ctx.lineWidth = 9
                         ctx.lineCap = "round"
-                        for (let i = 1; i <= 100; ++i) {
-                            const a = i / 100
-                            const first = point((i - 1) / 100)
-                            const last = point(a)
-                            const glow = Math.max(0, 1 - Math.abs(fraction - a) * 29)
-                            ctx.globalAlpha = .28 + .72 * glow
-                            ctx.shadowBlur = glow * 18
-                            ctx.shadowColor = "#8ff8ff"
+                        function stroke(from, to, thickness, opacity) {
+                            if (to <= from) return
+                            ctx.lineWidth = thickness
+                            ctx.globalAlpha = opacity
                             ctx.beginPath()
-                            ctx.moveTo(first[0], first[1])
-                            ctx.lineTo(last[0], last[1])
+                            const start = point(from)
+                            ctx.moveTo(start[0], start[1])
+                            for (let j = 1; j <= 100; ++j) {
+                                const pos = point(from + (to - from) * j / 100)
+                                ctx.lineTo(pos[0], pos[1])
+                            }
                             ctx.stroke()
                         }
+                        stroke(0, 1, 12, .28)
+                        const start = Math.max(0, fraction - .18)
+                        for (let j = 0; j < 8; ++j) {
+                            const a = start + (fraction - start) * j / 8
+                            const b = start + (fraction - start) * (j + 1) / 8
+                            stroke(a, b, 23, .05 + j * .025)
+                            stroke(a, b, 12, .10 + j * .11)
+                        }
+                        const tip = point(fraction)
+                        ctx.globalAlpha = 1
+                        ctx.shadowColor = "#fff8bb"
+                        ctx.shadowBlur = 22
+                        ctx.fillStyle = "#fffce7"
+                        ctx.beginPath()
+                        ctx.arc(tip[0], tip[1], 6, 0, Math.PI * 2)
+                        ctx.fill()
                     }
                 }
-                Heading { text: (metrics.heart > 0 ? Math.round(metrics.heart) : "—") + " BPM"; color: panel.blue }
-                ActionButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Pomiń"); onClicked: finish(true) }
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    Digital { text: metrics.heart > 0 ? String(Math.round(metrics.heart)) : "—"; pixels: 60 }
+                    Heading { text: "BPM" }
+                }
+                ActionButton { Layout.fillWidth: true; prominent: true; text: qsTr("Pomiń"); onClicked: finish(true) }
             }
             ColumnLayout {
                 visible: panel.phase === "summary"
@@ -487,7 +711,7 @@ Rectangle {
                 spacing: 10
                 Heading { text: qsTr("Trening zakończony") }
                 Heading { text: summary.name || ""; color: panel.yellow }
-                Heading { text: clock(summary.time || 0); color: panel.blue; font.pixelSize: 56 }
+                Digital { Layout.fillWidth: true; text: clock(summary.time || 0); pixels: 56 }
                 RowLayout {
                     Layout.fillWidth: true
                     Readout { value: decimal(summary.km || 0) + " km"; caption: qsTr("Dystans") }
@@ -541,51 +765,152 @@ Rectangle {
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(380, parent.width - 30)
+        height: Math.min(484, parent.height - 44)
         modal: true
-        title: qsTr("Programy")
-        ColumnLayout {
-            ComboBox {
-                Layout.fillWidth: true
-                model: profiles
-                textRole: "name"
-                currentIndex: candidate
-                onActivated: candidate = currentIndex
-            }
-            Canvas {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 65
-                property int selectedProgram: candidate
-                onSelectedProgramChanged: requestPaint()
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.reset()
-                    const levels = profiles[selectedProgram].levels
-                    const segment = width / levels.length
-                    ctx.fillStyle = panel.blue
-                    for (let i = 0; i < levels.length; ++i) {
-                        const bar = height * levels[i] / 15
-                        ctx.fillRect(i * segment + 2, height - bar, Math.max(0, segment - 4), bar)
+        background: PanelCard {}
+        onOpened: {
+            candidate = Math.max(0, Math.min(profiles.length - 1, preferences.orBeatLastProgram))
+            candidateDistance = preferences.orBeatLastDistance
+            amount.text = preferences.orBeatLastGoal
+        }
+        contentItem: ScrollView {
+            clip: true
+            contentWidth: availableWidth
+            contentHeight: programContent.implicitHeight
+            ColumnLayout {
+                id: programContent
+                width: profileDialog.availableWidth
+                spacing: 8
+                Heading { text: qsTr("Programy") }
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2
+                    Repeater {
+                        model: profiles
+                        delegate: ActionButton {
+                            id: profileButton
+                            Layout.fillWidth: true
+                            implicitWidth: 120
+                            implicitHeight: 65
+                            prominent: index === candidate
+                            text: modelData.name
+                            onClicked: candidate = index
+                            contentItem: ColumnLayout {
+                                spacing: 3
+                                RowLayout {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    UiIcon {
+                                        name: ["directions_run", "directions_run", "local_fire_department",
+                                               "local_fire_department", "directions_walk", "sports_score"][index]
+                                        color: "#67b3ff"
+                                        Layout.preferredWidth: 18
+                                        Layout.preferredHeight: 18
+                                    }
+                                    Label {
+                                        text: profileButton.text
+                                        color: "white"
+                                        font.bold: true
+                                        font.pixelSize: 16
+                                    }
+                                }
+                                Canvas {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 29
+                                    onWidthChanged: requestPaint()
+                                    onHeightChanged: requestPaint()
+                                    onPaint: {
+                                        const ctx = getContext("2d")
+                                        ctx.reset()
+                                        const levels = modelData.levels
+                                        const span = width / levels.length
+                                        const low = Math.min.apply(null, levels)
+                                        const range = Math.max(4, Math.max.apply(null, levels) - low)
+                                        function trace() {
+                                            ctx.beginPath()
+                                            for (let i = 0; i < levels.length; ++i) {
+                                                const y = height - 5 - (levels[i] - low) * (height - 9) / range
+                                                if (i === 0) ctx.moveTo(0, y)
+                                                else ctx.lineTo(i * span, y)
+                                                ctx.lineTo((i + 1) * span, y)
+                                            }
+                                        }
+                                        trace()
+                                        ctx.lineTo(width, height)
+                                        ctx.lineTo(0, height)
+                                        ctx.closePath()
+                                        const fill = ctx.createLinearGradient(0, 0, 0, height)
+                                        fill.addColorStop(0, "#b52b8bff")
+                                        fill.addColorStop(1, "#10002a76")
+                                        ctx.fillStyle = fill
+                                        ctx.fill()
+                                        trace()
+                                        ctx.strokeStyle = "#68bcff"
+                                        ctx.lineWidth = 2.5
+                                        ctx.stroke()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ActionButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Czas")
+                        prominent: !candidateDistance
+                        onClicked: { if (candidateDistance) { candidateDistance = false; amount.text = "30" } }
+                    }
+                    ActionButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Dystans")
+                        prominent: candidateDistance
+                        onClicked: { if (!candidateDistance) { candidateDistance = true; amount.text = "5" } }
+                    }
+                }
+                PanelCard {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 86
+                    border.color: amount.activeFocus ? panel.blue : "#393d47"
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        Digital { Layout.fillWidth: true; text: amount.text || "—"; pixels: 68 }
+                        Label { text: candidateDistance ? "km" : "min"; color: "white"; font.pixelSize: 20 }
+                    }
+                    TextField {
+                        id: amount
+                        anchors.fill: parent
+                        color: "transparent"
+                        background: Item {}
+                        Accessible.name: candidateDistance ? qsTr("Dystans w kilometrach") : qsTr("Czas w minutach")
+                        cursorDelegate: Item {}
+                        horizontalAlignment: Text.AlignHCenter
+                        maximumLength: candidateDistance ? 9 : 3
+                        validator: candidateDistance ? distanceValidator : minuteValidator
+                        inputMethodHints: candidateDistance ? Qt.ImhFormattedNumbersOnly : Qt.ImhDigitsOnly
+                        onPressed: selectAll()
+                        onAccepted: if (startProgram.enabled) begin()
+                    }
+                    IntValidator { id: minuteValidator; bottom: 0; top: 999 }
+                    DoubleValidator { id: distanceValidator; bottom: 0; decimals: 3; notation: DoubleValidator.StandardNotation }
+                }
+                ActionButton {
+                    id: startProgram
+                    Layout.fillWidth: true
+                    text: qsTr("Rozpocznij")
+                    prominent: true
+                    enabled: metrics.connected === true && metrics.supported === true && validGoal()
+                    onClicked: begin()
+                }
+                Label {
+                    visible: !metrics.connected || !metrics.supported
+                    text: qsTr("Połącz orbitrek, aby rozpocząć.")
+                    color: "white"
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
             }
-            ComboBox { id: goalKind; Layout.fillWidth: true; model: [qsTr("Czas (min)"), qsTr("Dystans (km)")]; onActivated: amount.text = currentIndex === 0 ? "30" : "5" }
-            TextField {
-                id: amount
-                Layout.fillWidth: true
-                text: "30"
-                placeholderText: qsTr("Wartość celu")
-                inputMethodHints: Qt.ImhFormattedNumbersOnly
-            }
-            ActionButton {
-                Layout.fillWidth: true
-                text: qsTr("Rozpocznij")
-                prominent: true
-                enabled: metrics.connected === true && metrics.supported === true && Number(amount.text.replace(",", ".")) > 0
-                onClicked: begin()
-            }
-            Label { visible: !metrics.connected || !metrics.supported; text: qsTr("Połącz orbitrek, aby rozpocząć."); wrapMode: Text.Wrap; Layout.fillWidth: true }
         }
     }
     Dialog {
