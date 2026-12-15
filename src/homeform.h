@@ -305,6 +305,9 @@ class homeform : public QObject {
     // searches for one to offer, also with heart_rate_belt_suggest off, and offers again the sensors hidden with Not
     // now (the user asks for it); with no machine the icon searches for the machine only, and Not now stays.
     Q_INVOKABLE void reconnectHeartRateBelt(const QString &name = QString()) {
+        // Persist the choice immediately; QML Settings may flush it later.
+        if (!name.isEmpty())
+            QSettings().setValue(QZSettings::heart_rate_belt_name, name);
         if (name.isEmpty() && bluetoothManager && bluetoothManager->device())
             heartRateSensorsDismissed.clear();
         if (bluetoothManager)

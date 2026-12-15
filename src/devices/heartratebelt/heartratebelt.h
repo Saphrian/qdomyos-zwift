@@ -34,6 +34,8 @@ class heartratebelt : public treadmill {
     heartratebelt();
     ~heartratebelt();
     bool connected() override;
+    bool hasFreshHeartRate();
+    QString heartRateDiagnostic() const { return m_heartRateDiagnostic; }
     // Last heart rate notification: a watch that stops broadcasting can keep the link up, so connected()
     // alone does not tell whether the heart rate still comes
     QDateTime lastHeartRateTime;
@@ -44,6 +46,7 @@ class heartratebelt : public treadmill {
     void preserveSharedMeasurement(bool enabled) { sharedMeasurement = enabled; }
 
   private:
+    QString m_heartRateDiagnostic;
     bool disconnectingForGood = false;
     QLowEnergyService *gattCommunicationChannelService = nullptr;
     QLowEnergyService *gattBatteryService = nullptr;

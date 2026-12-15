@@ -6,3 +6,6 @@ On Galaxy A51 / Android 13: grant Nearby devices permission, open Mi Fitness and
 Classic interface: home title uses the existing OrBeatLogo and OrBeat name. On Android the brand returns to the custom dashboard when tapped. Other page titles are unchanged.
 
 Device testing and Android build are required before claiming compatibility.
+
+## Follow-up after Galaxy S23 test
+Keep the watch bound to Mi Fitness. OrBeat now prioritizes an already connected Android GATT device for selected Mi Watch names; it does not initiate a separate pairing when Mi Fitness is disconnected. The dashboard reads the selected sensor from settings rather than hard-coding KW66, and the blue indicator requires a fresh nonzero heart-rate measurement. A visible diagnostic distinguishes missing service 180D, missing measurement 2A37, and waiting for data. The Xiaomi vendor protocol is still not implemented. Health Connect can potentially import exercise heart rate from Mi Fitness, but it does not guarantee real-time delivery; test sample timestamps on-device before implementing it as a live source.

@@ -417,8 +417,34 @@ Rectangle {
                 RowLayout {
                     Layout.alignment: Qt.AlignHCenter
                     spacing: 12
-                    Label { text: (metrics.connected ? "● " : "○ ") + "EL520"; color: metrics.connected ? panel.blue : "#a2aab9" }
-                    Label { text: (metrics.beltConnected ? "● " : "○ ") + "KW66"; color: metrics.beltConnected ? panel.blue : "#a2aab9" }
+                    Label {
+                        Layout.maximumWidth: Math.max(40, (panel.width - 48) / 2)
+                        text: (metrics.connected ? "● " : "○ ") + (metrics.machineName || qsTr("Orbitrek"))
+                        color: metrics.connected ? panel.blue : "#a2aab9"
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        Layout.maximumWidth: Math.max(40, (panel.width - 48) / 2)
+                        text: (metrics.beltConnected ? "● " : "○ ") + (metrics.beltName || qsTr("Pulsometr"))
+                        color: metrics.beltConnected ? panel.blue : "#a2aab9"
+                        elide: Text.ElideRight
+                        Accessible.role: Accessible.Button
+                        Accessible.name: text
+                        Accessible.onPressAction: backend.reconnectHeartRateBelt()
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: backend.reconnectHeartRateBelt()
+                        }
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !!metrics.beltDiagnostic && !metrics.beltConnected
+                    text: metrics.beltDiagnostic || ""
+                    color: panel.yellow
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
                 }
                 Item {
                     Layout.fillWidth: true

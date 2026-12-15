@@ -11192,10 +11192,30 @@ void homeform::saveSessionAsTrainingProgram() {
 QVariantMap homeform::orBeatMetrics() {
     auto *device = bluetoothManager ? bluetoothManager->device() : nullptr;
     auto *belt = bluetoothManager ? bluetoothManager->heartRateDevice() : nullptr;
+    const QSettings settings;
+    QString beltName = settings.value(QZSettings::heart_rate_belt_name,
+                                      QZSettings::default_heart_rate_belt_name).toString();
+    const bool beltSelected = !beltName.isEmpty() && !beltName.startsWith(QStringLiteral("Disabled"));
+    const bool selectedBelt = beltSelected && belt &&
+        belt->bluetoothDevice.name().startsWith(beltName, Qt::CaseInsensitive);
+    const bool miWatch = beltName.startsWith(QStringLiteral("Mi Watch"), Qt::CaseInsensitive) ||
+                         beltName.contains(QStringLiteral("XMWTCL02"), Qt::CaseInsensitive) ||
+                         beltName.startsWith(QStringLiteral("Xiaomi Mi Watch"), Qt::CaseInsensitive);
+    const bool freshHeartRate = selectedBelt && belt->hasFreshHeartRate();
+    QString diagnostic;
+    if (miWatch && !freshHeartRate) {
+        diagnostic = selectedBelt ? belt->heartRateDiagnostic() : QString();
+        if (diagnostic.isEmpty())
+            diagnostic = tr("Mi Watch: połącz zegarek z Mi Fitness. Dotknij nazwy zegarka, aby ponowić próbę.");
+    }
+    const QString machineName = device ? device->bluetoothDevice.name() : QString();
     return {
         {QStringLiteral("connected"), device && device->connected()},
+        {QStringLiteral("machineName"), machineName},
         {QStringLiteral("supported"), device && device->deviceType() == ELLIPTICAL},
-        {QStringLiteral("beltConnected"), belt && belt->connected()},
+        {QStringLiteral("beltName"), beltSelected ? beltName : QString()},
+        {QStringLiteral("beltConnected"), freshHeartRate},
+        {QStringLiteral("beltDiagnostic"), diagnostic},
         {QStringLiteral("active"), !stopped && !paused},
         {QStringLiteral("speed"), device ? device->currentSpeed().value() : 0.0},
         {QStringLiteral("cadence"), device ? device->currentCadence().value() : 0.0},

@@ -272,6 +272,8 @@ void heartratebelt::stateChanged(QLowEnergyService::ServiceState state) {
             gloryFit ? gloryFitNotifyUuid : QBluetoothUuid(QBluetoothUuid::HeartRateMeasurement);
         gattNotifyCharacteristic = service->characteristic(notifyUuid);
         if (!gattNotifyCharacteristic.isValid()) {
+            if (!m_heartRateDiagnostic.isEmpty())
+                m_heartRateDiagnostic = tr("Mi Watch: brak charakterystyki pomiarowej 2A37.");
             emit debug(QStringLiteral("Heart rate notification characteristic unavailable"));
             return;
         }
@@ -341,10 +343,15 @@ void heartratebelt::serviceScanDone(void) {
                          name.contains(QStringLiteral("XMWTCL02"), Qt::CaseInsensitive) ||
                          name.startsWith(QStringLiteral("Xiaomi Mi Watch"), Qt::CaseInsensitive);
     gloryFit = !miWatch && !services.contains(standardHeartRateService) && services.contains(gloryFitService);
-    if (miWatch && !services.contains(standardHeartRateService)) {
-        emit debug(QStringLiteral("Mi Watch: standard 180D heart rate service unavailable; vendor protocol not implemented."));
+    if (miWatch) {
         for (const QBluetoothUuid &uuid : services)
             emit debug(QStringLiteral("Mi Watch GATT service: ") + uuid.toString());
+        if (!services.contains(standardHeartRateService)) {
+            m_heartRateDiagnostic = tr("Mi Watch: wykryto Bluetooth, ale brak standardowej usługi pulsu (180D).");
+            emit debug(QStringLiteral("Mi Watch: standard 180D heart rate service unavailable; vendor protocol not implemented."));
+        } else {
+            m_heartRateDiagnostic = tr("Mi Watch: usługa pulsu wykryta. Oczekiwanie na pomiar.");
+        }
     }
     const QBluetoothUuid heartRateService = gloryFit ? gloryFitService : standardHeartRateService;
 
@@ -424,6 +431,11 @@ void heartratebelt::deviceDiscovered(const QBluetoothDeviceInfo &device) {
     }
 }
 
+bool heartratebelt::hasFreshHeartRate() {
+    return connected() && Heart.value() > 0 && lastHeartRateTime.isValid() &&
+           lastHeartRateTime.msecsTo(QDateTime::currentDateTime()) <= NO_HEART_RATE_TIMEOUT;
+}
+
 bool heartratebelt::connected() {
     if (!m_control) {
         return false;
@@ -441,6 +453,8 @@ void heartratebelt::controllerStateChanged(QLowEnergyController::ControllerState
     }
     
     if (state == QLowEnergyController::UnconnectedState) {
+        if (!m_heartRateDiagnostic.isEmpty())
+            m_heartRateDiagnostic = tr("Mi Watch: rozłączony. Sprawdź połączenie w Mi Fitness.");
         gloryFitPassiveTimer.stop();
         gloryFitStartTimer.stop();
         gloryFitMeasuring = false;

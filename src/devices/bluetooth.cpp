@@ -3933,9 +3933,18 @@ void bluetooth::connectedAndDiscovered() {
             }
         }
 #endif
+#ifdef Q_OS_ANDROID
+        // Prefer the watch's existing GATT connection to a possibly stale advertisement.
+        if (!heartRateBelt && isMiWatchCandidate(heartRateBeltName))
+            reconnectHeartRateBelt(heartRateBeltName);
+#endif
         for (const QBluetoothDeviceInfo &b : qAsConst(devices)) {
             if (((b.name().startsWith(heartRateBeltName))) && !heartRateBelt &&
-                !heartRateBeltName.startsWith(QStringLiteral("Disabled"))) {
+                !heartRateBeltName.startsWith(QStringLiteral("Disabled"))
+#ifdef Q_OS_ANDROID
+                && !isMiWatchCandidate(heartRateBeltName)
+#endif
+                ) {
                 connectHeartRateBelt(b);
                 break;
             }
@@ -3943,7 +3952,7 @@ void bluetooth::connectedAndDiscovered() {
 
 #ifdef Q_OS_ANDROID
         if (!heartRateBelt && !heartRateBeltName.isEmpty() &&
-            (heartRateBeltName.startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive) || isMiWatchCandidate(heartRateBeltName))) {
+            heartRateBeltName.startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive)) {
             reconnectHeartRateBelt(heartRateBeltName);
         }
 #endif
@@ -4695,7 +4704,9 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
     qDebug() << "bluetooth::reconnectHeartRateBelt()" << heartRateBeltName << address;
 
     auto isChosen = [heartRateBeltName, address](const QBluetoothDeviceInfo &b) {
-        return b.name().startsWith(heartRateBeltName) && (address.isEmpty() || deviceAddress(b) == address);
+        const bool sameName = b.name().startsWith(heartRateBeltName,
+            isMiWatchCandidate(heartRateBeltName) ? Qt::CaseInsensitive : Qt::CaseSensitive);
+        return sameName && (address.isEmpty() || deviceAddress(b) == address);
     };
 
     // Another tap while the search for a sensor to offer a tap started runs: that search goes on
@@ -4770,6 +4781,22 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
     if (!this->device())
         return;
 
+#ifdef Q_OS_ANDROID
+    // Keep Mi Fitness paired and try its already connected watch first.
+    if (isMiWatchCandidate(heartRateBeltName)) {
+        for (const QBluetoothDeviceInfo &watch : connectedMiWatchCandidates()) {
+            if (isChosen(watch)) {
+                debug(QStringLiteral("Mi Watch experimental shared GATT connection: ") + watch.name());
+                connectHeartRateBelt(watch);
+                return;
+            }
+        }
+        // Do not initiate a separate pairing or repeatedly connect an unpaired Mi Watch.
+        if (homeform::singleton())
+            homeform::singleton()->setToastRequested(QObject::tr("Mi Watch: połącz zegarek w Mi Fitness i ponów próbę."));
+        return;
+    }
+#endif
     for (const QBluetoothDeviceInfo &b : qAsConst(devices)) {
         if (!silentSameSensor && isChosen(b)) {
             connectHeartRateBelt(b);
@@ -4778,14 +4805,6 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
     }
 
 #ifdef Q_OS_ANDROID
-    // A Mi Watch connected to Mi Fitness may no longer advertise.
-    for (const QBluetoothDeviceInfo &watch : connectedMiWatchCandidates()) {
-        if (isChosen(watch)) {
-            debug(QStringLiteral("Mi Watch experimental GATT connection: ") + watch.name());
-            connectHeartRateBelt(watch);
-            return;
-        }
-    }
     // An already connected KW66 can stop advertising while Android still allows another GATT client.
     const QString cachedName = settings.value(QZSettings::hrm_lastdevice_name).toString();
     const QBluetoothAddress cachedAddress(settings.value(QZSettings::hrm_lastdevice_address).toString());
@@ -4909,6 +4928,12 @@ void bluetooth::heartRateSensorScan() {
     }
 
     qDebug() << "heart rate sensor scan: no heart rate, looking for" << heartRateBeltName;
+#ifdef Q_OS_ANDROID
+    if (isMiWatchCandidate(heartRateBeltName)) {
+        reconnectHeartRateBelt(heartRateBeltName);
+        return;
+    }
+#endif
     startHeartRateSensorScan(heartRateBeltName, false);
 }
 
