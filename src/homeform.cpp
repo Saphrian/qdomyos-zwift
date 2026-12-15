@@ -11191,7 +11191,7 @@ void homeform::saveSessionAsTrainingProgram() {
 
 QVariantMap homeform::orBeatMetrics() {
     auto *device = bluetoothManager ? bluetoothManager->device() : nullptr;
-    auto *belt = bluetoothManager ? bluetoothManager->heartRateDevice() : nullptr;
+    auto *belt = bluetoothManager ? qobject_cast<heartratebelt *>(bluetoothManager->heartRateDevice()) : nullptr;
     const QSettings settings;
     QString beltName = settings.value(QZSettings::heart_rate_belt_name,
                                       QZSettings::default_heart_rate_belt_name).toString();
