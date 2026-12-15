@@ -161,6 +161,9 @@ void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &charac
         return;
     }
 
+    // Accept only the standard measurement characteristic, never arbitrary vendor data.
+    if (characteristic.uuid() != QBluetoothUuid(QBluetoothUuid::HeartRateMeasurement))
+        return;
     // Handle Heart Rate Measurement according to Bluetooth Heart Rate Profile
     if (newValue.length() > 1) {
         uint8_t flags = (uint8_t)newValue[0];
@@ -170,8 +173,10 @@ void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &charac
         // 0 = UINT8, 1 = UINT16
         bool hrFormat16bit = (flags & 0x01) != 0;
 
+        if (hrFormat16bit && newValue.length() < 3)
+            return;
         uint16_t bpm;
-        if (hrFormat16bit && newValue.length() > 2) {
+        if (hrFormat16bit) {
             // 16-bit heart rate value
             bpm = (uint16_t)(((uint8_t)newValue[2] << 8) | (uint8_t)newValue[1]);
             index = 3;
@@ -180,6 +185,8 @@ void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &charac
             bpm = (uint8_t)newValue[1];
             index = 2;
         }
+        if (bpm > 255)
+            return;
         publishHeartRate(bpm);
 
         // Bit 3: Energy Expended Status
@@ -329,7 +336,16 @@ void heartratebelt::serviceScanDone(void) {
 
     const auto services = m_control->services();
     const QBluetoothUuid standardHeartRateService(QBluetoothUuid::HeartRate);
-    gloryFit = !services.contains(standardHeartRateService) && services.contains(gloryFitService);
+    const QString name = bluetoothDevice.name();
+    const bool miWatch = name.startsWith(QStringLiteral("Mi Watch"), Qt::CaseInsensitive) ||
+                         name.contains(QStringLiteral("XMWTCL02"), Qt::CaseInsensitive) ||
+                         name.startsWith(QStringLiteral("Xiaomi Mi Watch"), Qt::CaseInsensitive);
+    gloryFit = !miWatch && !services.contains(standardHeartRateService) && services.contains(gloryFitService);
+    if (miWatch && !services.contains(standardHeartRateService)) {
+        emit debug(QStringLiteral("Mi Watch: standard 180D heart rate service unavailable; vendor protocol not implemented."));
+        for (const QBluetoothUuid &uuid : services)
+            emit debug(QStringLiteral("Mi Watch GATT service: ") + uuid.toString());
+    }
     const QBluetoothUuid heartRateService = gloryFit ? gloryFitService : standardHeartRateService;
 
     for (const QBluetoothUuid &s : services) {

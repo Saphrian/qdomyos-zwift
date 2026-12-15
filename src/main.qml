@@ -25,7 +25,7 @@ ApplicationWindow {
     visibility: Qt.platform.os === "ios" && uiLookSettings.ui_modern ? Window.FullScreen : Qt.WindowFullScreen
     visible: true
 	 objectName: "stack"
-    title: Qt.platform.os === "ios" ? "" : (orBeatShown ? "OrBeat" : qsTr("qDomyos-Zwift"))
+    title: Qt.platform.os === "ios" ? "" : "OrBeat"
 
     // Force update on orientation change
     property int currentOrientation: Screen.orientation
@@ -1830,7 +1830,7 @@ ApplicationWindow {
             id: orBeatReturn
             width: 40
             height: 38
-            visible: Qt.platform.os === "android" && !window.orBeatShown && stackView.depth === 1
+            visible: Qt.platform.os === "android" && window.ui.modern && !window.orBeatShown && stackView.depth === 1
             Accessible.name: qsTr("Wróć do OrBeat")
             onClicked: window.orBeatShown = true
             OrBeatLogo { anchors.centerIn: parent; width: 28; height: 25 }
@@ -2259,10 +2259,10 @@ ApplicationWindow {
             TextMetrics {
                 id: shortTitleMetrics
                 font: toolbarTitle.font
-                text: "QZ"
+                text: "OrBeat"
             }
             text: homeTitle && !fitsCentred && !fitsFree ? shortTitleMetrics.text : stackView.currentItem.title
-            visible: !homeTitle || fitsCentred || fitsFree || fitsShort
+            visible: !classicOrBeatBrand.visible && (!homeTitle || fitsCentred || fitsFree || fitsShort)
             // Modern look only: the classic title keeps the font of the bar, as it inherited it. A
             // plain binding to the bar font: not Binding (its restored value was the size at
             // start-up, the scaled one after a text size), not Qt.font({}) (a default font with a
@@ -2316,6 +2316,46 @@ ApplicationWindow {
                         to = Math.min(to, right[n].x)
                 }
                 return { centred: Math.max(0, 2 * (room - 4)), from: from + 4, to: Math.max(from + 4, to - 4) }
+            }
+        }
+        Item {
+            id: classicOrBeatBrand
+            visible: !window.ui.modern && stackView.depth === 1 && !window.orBeatShown
+            readonly property real freeWidth: Math.max(0, toolbarTitle.titleSpan.to - toolbarTitle.titleSpan.from)
+            width: Math.min(115, freeWidth)
+            height: headerToolbar.contentHeight
+            x: Math.max(toolbarTitle.titleSpan.from,
+                        Math.min((parent.width - width) / 2, toolbarTitle.titleSpan.to - width))
+            anchors.verticalCenter: parent.verticalCenter
+            clip: true
+            OrBeatLogo {
+                id: classicBrandLogo
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(27, parent.width * 0.3)
+                height: 23
+            }
+            Text {
+                anchors.left: classicBrandLogo.right
+                anchors.leftMargin: 3
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: "OrBeat"
+                color: toolbarTitle.color
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 10
+                elide: Text.ElideRight
+                visible: width > 0
+            }
+            Accessible.role: Accessible.Button
+            Accessible.name: "OrBeat"
+            Accessible.onPressAction: { if (Qt.platform.os === "android") window.orBeatShown = true }
+            MouseArea {
+                anchors.fill: parent
+                enabled: Qt.platform.os === "android"
+                onClicked: window.orBeatShown = true
             }
         }
     }

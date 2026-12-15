@@ -64,6 +64,26 @@ public class CustomQtActivity extends QtActivity {
     }
 
 
+    // A companion app can keep a watch connected even when it no longer advertises.
+    public static String connectedGattDeviceList(Context context) {
+        BluetoothManager manager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        if (manager == null) return "";
+        StringBuilder result = new StringBuilder();
+        try {
+            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT)) {
+                String name = device.getName();
+                if (name != null && !name.isEmpty()) {
+                    result.append(device.getAddress()).append('\t')
+                          .append(name.replace('\t', ' ').replace('\n', ' ').replace('\r', ' '))
+                          .append('\n');
+                }
+            }
+        } catch (SecurityException ignored) {
+            // Normal Bluetooth permission handling remains unchanged.
+        }
+        return result.toString();
+    }
+
     private static final String TAG = "CustomQtActivity";
     private static final int DOCUMENT_PICKER_PROFILE_REQUEST_CODE = 4101;
     private static final int DOCUMENT_PICKER_TRAINING_REQUEST_CODE = 4102;

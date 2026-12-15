@@ -11,6 +11,14 @@
 #include <QPointer>
 
 #include <QtXml>
+// Experimental discovery for the original Xiaomi Mi Watch (2021).
+// The name is not proof of heart-rate support; only valid HR measurements are accepted.
+static bool isMiWatchCandidate(const QString &name) {
+    return name.startsWith(QStringLiteral("Mi Watch"), Qt::CaseInsensitive) ||
+           name.contains(QStringLiteral("XMWTCL02"), Qt::CaseInsensitive) ||
+           name.startsWith(QStringLiteral("Xiaomi Mi Watch"), Qt::CaseInsensitive);
+}
+
 #ifdef Q_OS_ANDROID
 #include "androidactivityresultreceiver.h"
 #include "keepawakehelper.h"
@@ -26,6 +34,32 @@ static bool androidHasConnectedGattDevice(const QString &address) {
     return QAndroidJniObject::callStaticMethod<jboolean>(
         "org/cagnulen/qdomyoszwift/CustomQtActivity", "hasConnectedGattDevice",
         "(Landroid/content/Context;Ljava/lang/String;)Z", activity.object<jobject>(), javaAddress.object<jstring>());
+}
+
+static QList<QBluetoothDeviceInfo> connectedMiWatchCandidates() {
+    QList<QBluetoothDeviceInfo> result;
+    const auto activity = QAndroidJniObject::callStaticObjectMethod(
+        "org/qtproject/qt5/android/QtNative", "activity", "()Landroid/app/Activity;");
+    if (!activity.isValid())
+        return result;
+    const auto list = QAndroidJniObject::callStaticObjectMethod(
+        "org/cagnulen/qdomyoszwift/CustomQtActivity", "connectedGattDeviceList",
+        "(Landroid/content/Context;)Ljava/lang/String;", activity.object<jobject>());
+    if (!list.isValid())
+        return result;
+    for (const QString &line : list.toString().split(QLatin1Char('\n'))) {
+        const int separator = line.indexOf(QLatin1Char('\t'));
+        if (separator <= 0)
+            continue;
+        const QBluetoothAddress address(line.left(separator));
+        const QString name = line.mid(separator + 1);
+        if (!address.isNull() && isMiWatchCandidate(name)) {
+            QBluetoothDeviceInfo device(address, name, 0);
+            device.setCoreConfigurations(QBluetoothDeviceInfo::LowEnergyCoreConfiguration);
+            result.append(device);
+        }
+    }
+    return result;
 }
 #endif
 
@@ -3909,7 +3943,7 @@ void bluetooth::connectedAndDiscovered() {
 
 #ifdef Q_OS_ANDROID
         if (!heartRateBelt && !heartRateBeltName.isEmpty() &&
-            heartRateBeltName.startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive)) {
+            (heartRateBeltName.startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive) || isMiWatchCandidate(heartRateBeltName))) {
             reconnectHeartRateBelt(heartRateBeltName);
         }
 #endif
@@ -4631,7 +4665,8 @@ void bluetooth::connectHeartRateBelt(const QBluetoothDeviceInfo &b) {
     heartratebelt *belt = heartRateBelt;
     const QString name = b.name();
     auto firstHeartRate = std::make_shared<QMetaObject::Connection>();
-    *firstHeartRate = connect(belt, &heartratebelt::heartRate, this, [firstHeartRate, name]() {
+    *firstHeartRate = connect(belt, &heartratebelt::heartRate, this, [firstHeartRate, name](uint8_t bpm) {
+        if (bpm == 0) return;
         QObject::disconnect(*firstHeartRate);
         if (homeform::singleton())
             homeform::singleton()->setToastRequested(QObject::tr("%1 (HR sensor) connected!").arg(name));
@@ -4743,10 +4778,19 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
     }
 
 #ifdef Q_OS_ANDROID
+    // A Mi Watch connected to Mi Fitness may no longer advertise.
+    for (const QBluetoothDeviceInfo &watch : connectedMiWatchCandidates()) {
+        if (isChosen(watch)) {
+            debug(QStringLiteral("Mi Watch experimental GATT connection: ") + watch.name());
+            connectHeartRateBelt(watch);
+            return;
+        }
+    }
     // An already connected KW66 can stop advertising while Android still allows another GATT client.
     const QString cachedName = settings.value(QZSettings::hrm_lastdevice_name).toString();
     const QBluetoothAddress cachedAddress(settings.value(QZSettings::hrm_lastdevice_address).toString());
-    if (!silentSameSensor && cachedName.startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive) &&
+    if (!silentSameSensor && (cachedName.startsWith(QStringLiteral("KW66"), Qt::CaseInsensitive) ||
+                              isMiWatchCandidate(cachedName)) &&
         !cachedAddress.isNull()) {
         QBluetoothDeviceInfo cachedDevice(cachedAddress, cachedName, 0);
         cachedDevice.setCoreConfigurations(QBluetoothDeviceInfo::LowEnergyCoreConfiguration);
@@ -4899,6 +4943,18 @@ void bluetooth::startHeartRateSensorScan(const QString &heartRateBeltName, bool 
     hrmDiscoveryAddress.clear();
     hrmDiscoveryOnTap = onTap;
     hrmDiscoveryOffered = 0;
+#ifdef Q_OS_ANDROID
+    // Only offer experimental watch candidates on an explicit search by the user.
+    if (onTap && noSensorChosen) {
+        for (const QBluetoothDeviceInfo &watch : connectedMiWatchCandidates()) {
+            const QString address = deviceAddress(watch);
+            if (address != machineAddress) {
+                ++hrmDiscoveryOffered;
+                emit heartRateSensorFound(watch.name(), address, 0, true);
+            }
+        }
+    }
+#endif
     connect(hrmDiscoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceDiscovered, this,
             [this, heartRateBeltName, noSensorChosen, machineAddress, onTap](const QBluetoothDeviceInfo &b) {
                 if (heartRateBelt || !this->device() || b.name().isEmpty())
@@ -4911,7 +4967,8 @@ void bluetooth::startHeartRateSensorScan(const QString &heartRateBeltName, bool 
                     }
                     return;
                 }
-                if (!deviceHasService(b, QBluetoothUuid(QBluetoothUuid::HeartRate)))
+                if (!deviceHasService(b, QBluetoothUuid(QBluetoothUuid::HeartRate)) &&
+                    !(onTap && isMiWatchCandidate(b.name())))
                     return;
                 const QString address = deviceAddress(b);
                 // fitness machines may have a heart rate service too
