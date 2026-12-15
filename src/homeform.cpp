@@ -11228,6 +11228,7 @@ QVariantMap homeform::orBeatMetrics() {
         {QStringLiteral("beltDiagnostic"), diagnostic},
         {QStringLiteral("miWatchSelected"), miWatch},
         {QStringLiteral("miWatchAccountReady"), bluetoothManager && bluetoothManager->hasMiWatchAccount()},
+        {QStringLiteral("miWatchSampleStatus"), miWatch && selectedBelt ? belt->miWatchSampleStatus() : QString()},
         {QStringLiteral("active"), !stopped && !paused},
         {QStringLiteral("speed"), device ? device->currentSpeed().value() : 0.0},
         {QStringLiteral("cadence"), device ? device->currentCadence().value() : 0.0},

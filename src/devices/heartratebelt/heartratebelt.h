@@ -48,6 +48,7 @@ class heartratebelt : public treadmill {
     void preserveSharedMeasurement(bool enabled) { sharedMeasurement = enabled; }
     void setMiWatchAccount(const QString &account) { miWatchAccount = account; }
     void releaseMiWatchSession();
+    QString miWatchSampleStatus() const;
 
   private:
     QString m_heartRateDiagnostic;
@@ -60,6 +61,10 @@ class heartratebelt : public treadmill {
     QByteArray miWatchTx;
     QQueue<QByteArray> miWatchQueue;
     QTimer miWatchTimeout;
+    QTimer miWatchPollTimer;
+    bool miWatchPolling = false;
+    int miWatchEmptyRetries = 0;
+    void miWatchPoll();
     void miWatchResetTransport();
     void miWatchFail(const QString &message);
     void miWatchFrame(const QLowEnergyCharacteristic &c, const QByteArray &frame);

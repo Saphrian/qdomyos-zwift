@@ -446,6 +446,15 @@ Rectangle {
                     wrapMode: Text.Wrap
                     horizontalAlignment: Text.AlignHCenter
                 }
+                Label {
+                    Layout.fillWidth: true
+                    visible: !!metrics.miWatchSampleStatus
+                    text: metrics.miWatchSampleStatus || ""
+                    color: "#a2aab9"
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 12
+                }
                 ActionButton {
                     visible: metrics.miWatchSelected === true
                     Layout.fillWidth: true
