@@ -11199,6 +11199,7 @@ QVariantMap homeform::orBeatMetrics() {
     const bool selectedBelt = beltSelected && belt &&
         belt->bluetoothDevice.name().startsWith(beltName, Qt::CaseInsensitive);
     const bool miWatch = beltName.startsWith(QStringLiteral("Mi Watch"), Qt::CaseInsensitive) ||
+                         beltName.startsWith(QStringLiteral("Mi ColorS"), Qt::CaseInsensitive) ||
                          beltName.contains(QStringLiteral("XMWTCL02"), Qt::CaseInsensitive) ||
                          beltName.startsWith(QStringLiteral("Xiaomi Mi Watch"), Qt::CaseInsensitive);
     const bool freshHeartRate = selectedBelt && belt->hasFreshHeartRate();
@@ -11615,11 +11616,15 @@ QStringList homeform::bluetoothDevices() {
             r.append(dev.displayName);
     }
 
+    // Include watches already connected by Mi Fitness, even without BLE advertising.
+    const QStringList connectedWatches = bluetoothManager ? bluetoothManager->connectedMiWatchNames() : QStringList();
+    r.append(connectedWatches);
     // Collect named devices and sort by RSSI descending (strongest signal first)
     QList<QBluetoothDeviceInfo> sorted;
-    for (const QBluetoothDeviceInfo &b : qAsConst(bluetoothManager->devices)) {
-        if (!b.name().trimmed().isEmpty()) {
-            sorted.append(b);
+    if (bluetoothManager) {
+        for (const QBluetoothDeviceInfo &b : qAsConst(bluetoothManager->devices)) {
+            if (!b.name().trimmed().isEmpty() && !connectedWatches.contains(b.name(), Qt::CaseInsensitive))
+                sorted.append(b);
         }
     }
     std::sort(sorted.begin(), sorted.end(), [](const QBluetoothDeviceInfo &a, const QBluetoothDeviceInfo &b) {

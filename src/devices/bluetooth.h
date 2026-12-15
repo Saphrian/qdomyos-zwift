@@ -201,6 +201,7 @@ class bluetooth : public QObject, public SignalHandler {
     bluetoothdevice *device();
     bluetoothdevice *externalInclination() { return eliteRizer; }
     bluetoothdevice *heartRateDevice() { return heartRateBelt; }
+    QStringList connectedMiWatchNames() const;
     QList<QBluetoothDeviceInfo> devices;
     QList<DirconDeviceInfo> dirconDevices() const;
     bool onlyDiscover = false;

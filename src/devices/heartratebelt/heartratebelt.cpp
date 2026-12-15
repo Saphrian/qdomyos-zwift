@@ -340,6 +340,7 @@ void heartratebelt::serviceScanDone(void) {
     const QBluetoothUuid standardHeartRateService(QBluetoothUuid::HeartRate);
     const QString name = bluetoothDevice.name();
     const bool miWatch = name.startsWith(QStringLiteral("Mi Watch"), Qt::CaseInsensitive) ||
+                         name.startsWith(QStringLiteral("Mi ColorS"), Qt::CaseInsensitive) ||
                          name.contains(QStringLiteral("XMWTCL02"), Qt::CaseInsensitive) ||
                          name.startsWith(QStringLiteral("Xiaomi Mi Watch"), Qt::CaseInsensitive);
     gloryFit = !miWatch && !services.contains(standardHeartRateService) && services.contains(gloryFitService);

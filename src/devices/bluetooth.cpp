@@ -15,6 +15,7 @@
 // The name is not proof of heart-rate support; only valid HR measurements are accepted.
 static bool isMiWatchCandidate(const QString &name) {
     return name.startsWith(QStringLiteral("Mi Watch"), Qt::CaseInsensitive) ||
+                         name.startsWith(QStringLiteral("Mi ColorS"), Qt::CaseInsensitive) ||
            name.contains(QStringLiteral("XMWTCL02"), Qt::CaseInsensitive) ||
            name.startsWith(QStringLiteral("Xiaomi Mi Watch"), Qt::CaseInsensitive);
 }
@@ -62,6 +63,17 @@ static QList<QBluetoothDeviceInfo> connectedMiWatchCandidates() {
     return result;
 }
 #endif
+
+QStringList bluetooth::connectedMiWatchNames() const {
+    QStringList names;
+#ifdef Q_OS_ANDROID
+    for (const QBluetoothDeviceInfo &watch : connectedMiWatchCandidates()) {
+        if (!names.contains(watch.name(), Qt::CaseInsensitive))
+            names.append(watch.name());
+    }
+#endif
+    return names;
+}
 
 // RUN 7 and RUN 71 are observed BLE names. Preserve the existing two-digit
 // model matching and accept the exact single-digit RUN 7, with an optional space.

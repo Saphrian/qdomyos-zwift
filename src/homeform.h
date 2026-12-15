@@ -297,8 +297,10 @@ class homeform : public QObject {
     }
     // An opened list of devices: a search that may run during a workout too
     Q_INVOKABLE void searchForDeviceList() {
-        if (bluetoothManager)
+        if (bluetoothManager) {
+            emit bluetoothDevicesChanged(bluetoothDevices());
             bluetoothManager->searchForDeviceList();
+        }
     }
     // Heart rate sensor chosen in the settings (name) or a tap on the heart rate tile or the Bluetooth icon (no
     // name, the saved one): connect it without a restart. With none chosen and the machine connected, the tap
