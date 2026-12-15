@@ -7131,6 +7131,7 @@ void homeform::Start_inner(bool send_event_to_device) {
                 emit workoutNameChanged(workoutName());
                 emit instructorNameChanged(instructorName());
             }
+            if (bluetoothManager) bluetoothManager->setMiWatchWorkoutActive(true);
             emit workoutEventStateChanged(bluetoothdevice::STARTED);
         } else {
             // if loading a training program (gpx or xml) directly from the startup of QZ, there is no way to start
@@ -7139,6 +7140,7 @@ void homeform::Start_inner(bool send_event_to_device) {
                 qDebug() << QStringLiteral("starting training program from a resume");
                 trainProgram->restart();
             }
+            if (bluetoothManager) bluetoothManager->setMiWatchWorkoutActive(true);
             emit workoutEventStateChanged(bluetoothdevice::RESUMED);
             // Resume Video if visible
             if ((trainProgram) && (videoVisible() == true)) {
@@ -7227,6 +7229,7 @@ void homeform::StopFromTrainProgram(bool paused) {
 
 void homeform::Stop() {
     QSettings settings;
+    if (bluetoothManager) bluetoothManager->setMiWatchWorkoutActive(false);
 
     m_startRequested = false;
     // like Start/Pause, Stop gives the load back to the external app or the bike
@@ -11206,8 +11209,14 @@ QVariantMap homeform::orBeatMetrics() {
     QString diagnostic;
     if (miWatch && !freshHeartRate) {
         diagnostic = selectedBelt ? belt->heartRateDiagnostic() : QString();
-        if (diagnostic.isEmpty())
-            diagnostic = tr("Mi Watch: połącz zegarek z Mi Fitness. Dotknij nazwy zegarka, aby ponowić próbę.");
+        if (diagnostic.isEmpty()) {
+            if (!bluetoothManager || !bluetoothManager->hasMiWatchAccount())
+                diagnostic = tr("Mi Watch: wpisz ID konta Xiaomi. Nie jest to hasło.");
+            else if (stopped)
+                diagnostic = tr("Mi Watch: gotowy do próby po rozpoczęciu treningu.");
+            else
+                diagnostic = tr("Mi Watch: połącz w Mi Fitness. Dotknij nazwy, aby ponowić próbę.");
+        }
     }
     const QString machineName = device ? device->bluetoothDevice.name() : QString();
     return {
@@ -11217,6 +11226,8 @@ QVariantMap homeform::orBeatMetrics() {
         {QStringLiteral("beltName"), beltSelected ? beltName : QString()},
         {QStringLiteral("beltConnected"), freshHeartRate},
         {QStringLiteral("beltDiagnostic"), diagnostic},
+        {QStringLiteral("miWatchSelected"), miWatch},
+        {QStringLiteral("miWatchAccountReady"), bluetoothManager && bluetoothManager->hasMiWatchAccount()},
         {QStringLiteral("active"), !stopped && !paused},
         {QStringLiteral("speed"), device ? device->currentSpeed().value() : 0.0},
         {QStringLiteral("cadence"), device ? device->currentCadence().value() : 0.0},

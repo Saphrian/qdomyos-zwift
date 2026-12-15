@@ -4659,7 +4659,39 @@ void bluetooth::selectGymModeDevice(const QString &deviceName) {
     restart();
 }
 
+bool bluetooth::setMiWatchAccount(const QString &account) {
+    const QString id = account.trimmed();
+    if (!QRegularExpression(QStringLiteral("^[0-9]{1,24}$")).match(id).hasMatch()) return false;
+    miWatchAccount = id;
+    if (miWatchWorkoutActive) {
+        releaseMiWatchBelt();
+        QTimer::singleShot(3200, this, [this]() { if (miWatchWorkoutActive) reconnectHeartRateBelt(); });
+    }
+    return true;
+}
+void bluetooth::releaseMiWatchBelt() {
+    if (!heartRateBelt || !isMiWatchCandidate(heartRateBelt->bluetoothDevice.name())) return;
+    auto *belt = heartRateBelt;
+    heartRateBelt = nullptr;
+    belt->disconnect();
+    if (device()) device()->heartRate(0);
+    belt->setParent(this);
+    belt->releaseMiWatchSession();
+    QTimer::singleShot(3200, belt, &QObject::deleteLater);
+}
+void bluetooth::setMiWatchWorkoutActive(bool active) {
+    const bool changed = miWatchWorkoutActive != active;
+    miWatchWorkoutActive = active;
+    if (!active) {
+        releaseMiWatchBelt();
+    } else if (changed) {
+        const auto name = QSettings().value(QZSettings::heart_rate_belt_name,
+                                           QZSettings::default_heart_rate_belt_name).toString();
+        if (isMiWatchCandidate(name)) reconnectHeartRateBelt(name);
+    }
+}
 void bluetooth::connectHeartRateBelt(const QBluetoothDeviceInfo &b) {
+    if (isMiWatchCandidate(b.name()) && (!miWatchWorkoutActive || miWatchAccount.isEmpty())) return;
     QSettings settings;
     settings.setValue(QZSettings::hrm_lastdevice_name, b.name());
 
@@ -4679,6 +4711,7 @@ void bluetooth::connectHeartRateBelt(const QBluetoothDeviceInfo &b) {
         heartRateBelt->preserveSharedMeasurement(androidHasConnectedGattDevice(b.address().toString()));
     }
 #endif
+    if (isMiWatchCandidate(b.name())) heartRateBelt->setMiWatchAccount(miWatchAccount);
     heartRateBelt->deviceDiscovered(b);
 
     // "connected!" waits for the first heart rate: a watch accepts the connection even when it does not
@@ -4714,6 +4747,18 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
             ? settings.value(QZSettings::heart_rate_belt_name, QZSettings::default_heart_rate_belt_name).toString()
             : name;
     qDebug() << "bluetooth::reconnectHeartRateBelt()" << heartRateBeltName << address;
+#ifdef Q_OS_ANDROID
+    if (isMiWatchCandidate(heartRateBeltName)) {
+        for (const auto &watch : connectedMiWatchCandidates()) {
+            if (watch.name().startsWith(heartRateBeltName, Qt::CaseInsensitive) &&
+                (address.isEmpty() || deviceAddress(watch) == address)) {
+                settings.setValue(QZSettings::hrm_lastdevice_name, watch.name());
+                settings.setValue(QZSettings::hrm_lastdevice_address, watch.address().toString());
+                break;
+            }
+        }
+    }
+#endif
 
     auto isChosen = [heartRateBeltName, address](const QBluetoothDeviceInfo &b) {
         const bool sameName = b.name().startsWith(heartRateBeltName,
@@ -4769,6 +4814,7 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
         isChosen(heartRateBelt->bluetoothDevice);
 
     stopHeartRateBeltDiscovery();
+    if (heartRateBelt && isMiWatchCandidate(heartRateBelt->bluetoothDevice.name())) releaseMiWatchBelt();
     if (heartRateBelt) {
         heartRateBelt->disconnect();
         heartRateBelt->disconnectForGood();
@@ -4794,8 +4840,9 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
         return;
 
 #ifdef Q_OS_ANDROID
-    // Keep Mi Fitness paired and try its already connected watch first.
+    // Do not open the proprietary watch session outside a workout.
     if (isMiWatchCandidate(heartRateBeltName)) {
+        if (!miWatchWorkoutActive || miWatchAccount.isEmpty()) return;
         for (const QBluetoothDeviceInfo &watch : connectedMiWatchCandidates()) {
             if (isChosen(watch)) {
                 debug(QStringLiteral("Mi Watch experimental shared GATT connection: ") + watch.name());
@@ -4803,7 +4850,16 @@ void bluetooth::reconnectHeartRateBelt(const QString &name, const QString &addre
                 return;
             }
         }
-        // Do not initiate a separate pairing or repeatedly connect an unpaired Mi Watch.
+        // A previously seen watch can be contacted after Mi Fitness is closed,
+        // without forgetting the watch or changing system pairing.
+        const QString cachedName = settings.value(QZSettings::hrm_lastdevice_name).toString();
+        const QBluetoothAddress cachedAddress(settings.value(QZSettings::hrm_lastdevice_address).toString());
+        if (!cachedAddress.isNull() && cachedName.startsWith(heartRateBeltName, Qt::CaseInsensitive)) {
+            QBluetoothDeviceInfo cached(cachedAddress, cachedName, 0);
+            cached.setCoreConfigurations(QBluetoothDeviceInfo::LowEnergyCoreConfiguration);
+            if (isChosen(cached)) { connectHeartRateBelt(cached); return; }
+        }
+        // No known address: let Mi Fitness establish the link first.
         if (homeform::singleton())
             homeform::singleton()->setToastRequested(QObject::tr("Mi Watch: połącz zegarek w Mi Fitness i ponów próbę."));
         return;
@@ -4942,7 +4998,7 @@ void bluetooth::heartRateSensorScan() {
     qDebug() << "heart rate sensor scan: no heart rate, looking for" << heartRateBeltName;
 #ifdef Q_OS_ANDROID
     if (isMiWatchCandidate(heartRateBeltName)) {
-        reconnectHeartRateBelt(heartRateBeltName);
+        if (miWatchWorkoutActive) reconnectHeartRateBelt(heartRateBeltName);
         return;
     }
 #endif

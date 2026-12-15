@@ -1,4 +1,5 @@
 #include "heartratebelt.h"
+#include "micolorsportprotocol.h"
 #include "homeform.h"
 #include <QBluetoothLocalDevice>
 #include <QDateTime>
@@ -14,6 +15,10 @@ namespace {
 const QBluetoothUuid gloryFitService(quint16(0x55ff));
 const QBluetoothUuid gloryFitCommandUuid(quint16(0x33f1));
 const QBluetoothUuid gloryFitNotifyUuid(quint16(0x33f2));
+const QBluetoothUuid miColorService(QStringLiteral("1314f000-1000-9000-7000-301291e21220"));
+const QBluetoothUuid miColorRead(QStringLiteral("1314f005-1000-9000-7000-301291e21220"));
+const QBluetoothUuid miColorWrite(QStringLiteral("1314f001-1000-9000-7000-301291e21220"));
+constexpr int miColorChunkSize = 18; // fits minimum BLE ATT MTU (23).
 } // namespace
 
 heartratebelt::heartratebelt() {
@@ -23,6 +28,11 @@ heartratebelt::heartratebelt() {
     connect(updateTimer, &QTimer::timeout, this, &heartratebelt::update);
     updateTimer->start();
 
+    miWatchTimeout.setSingleShot(true);
+    connect(&miWatchTimeout, &QTimer::timeout, this, [this]() {
+        if (miWatchReleasing) miWatchCompleteRelease();
+        else miWatchFail(tr("Mi Watch: brak odpowiedzi protokołu. Sprawdź ID lub konflikt z Mi Fitness."));
+    });
     gloryFitPassiveTimer.setSingleShot(true);
     connect(&gloryFitPassiveTimer, &QTimer::timeout, this, &heartratebelt::beginGloryFitMeasurement);
 
@@ -39,6 +49,7 @@ heartratebelt::heartratebelt() {
 }
 
 heartratebelt::~heartratebelt() {
+    miWatchTimeout.stop();
     stopGloryFitMeasurement();
     if (updateTimer) {
         updateTimer->stop();
@@ -94,6 +105,7 @@ void heartratebelt::serviceDiscovered(const QBluetoothUuid &gatt) {
 void heartratebelt::disconnectBluetooth() {
     qDebug() << QStringLiteral("heartratebelt::disconnect") << m_control;
 
+    miWatchTimeout.stop();
     stopGloryFitMeasurement();
     if (m_control) {
         m_control->disconnectFromDevice();
@@ -132,6 +144,10 @@ void heartratebelt::characteristicChanged(const QLowEnergyCharacteristic &charac
     // qDebug() << "characteristicChanged" << characteristic.uuid() << newValue << newValue.length();
     emit packetReceived();
 
+    if (miWatchVendor && (characteristic == miWatchRead || characteristic == miWatchWrite)) {
+        miWatchReceive(characteristic, newValue);
+        return; // account information must not be logged
+    }
     emit debug(QStringLiteral(" << ") + newValue.toHex(' '));
 
     // Handle Battery Service
@@ -268,6 +284,10 @@ void heartratebelt::stateChanged(QLowEnergyService::ServiceState state) {
             return;
         }
 
+        if (miWatchVendor) {
+            miWatchSubscribe(service);
+            return;
+        }
         const QBluetoothUuid notifyUuid =
             gloryFit ? gloryFitNotifyUuid : QBluetoothUuid(QBluetoothUuid::HeartRateMeasurement);
         gattNotifyCharacteristic = service->characteristic(notifyUuid);
@@ -313,6 +333,22 @@ void heartratebelt::stateChanged(QLowEnergyService::ServiceState state) {
 }
 
 void heartratebelt::descriptorWritten(const QLowEnergyDescriptor &descriptor, const QByteArray &newValue) {
+    if (miWatchVendor && sender() == gattCommunicationChannelService) {
+        if (miWatchSubscriptions == 1 &&
+            descriptor == miWatchWrite.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration)) {
+            miWatchSubscriptions = 2;
+            const auto cccd = miWatchRead.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration);
+            const auto value = miWatchRead.properties().testFlag(QLowEnergyCharacteristic::Notify)
+                ? QByteArray::fromHex("0100") : QByteArray::fromHex("0200");
+            gattCommunicationChannelService->writeDescriptor(cccd, value);
+        } else if (miWatchSubscriptions == 2 &&
+                   descriptor == miWatchRead.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration)) {
+            miWatchSubscriptions = 3;
+            m_heartRateDiagnostic = tr("Mi Watch: uwierzytelnianie kontem Xiaomi…");
+            miWatchSend(MiColorSport::auth(miWatchAccount.toUtf8()));
+        }
+        return;
+    }
     emit debug(QStringLiteral("descriptorWritten ") + descriptor.name() + " " + newValue.toHex(' '));
 
     if (gloryFit && !disconnectingForGood && !gloryFitMeasuring && !gloryFitStartTimer.isActive() &&
@@ -329,8 +365,162 @@ void heartratebelt::descriptorWritten(const QLowEnergyDescriptor &descriptor, co
 }
 
 void heartratebelt::characteristicWritten(const QLowEnergyCharacteristic &characteristic, const QByteArray &newValue) {
+    if (miWatchVendor && (characteristic == miWatchRead || characteristic == miWatchWrite)) return;
     Q_UNUSED(characteristic);
     emit debug(QStringLiteral("characteristicWritten ") + newValue.toHex(' '));
+}
+
+void heartratebelt::miWatchResetTransport() {
+    miWatchTimeout.stop();
+    miWatchAuthenticated = false;
+    miWatchSubscriptions = 0;
+    miWatchRx.clear();
+    miWatchRxCount = 0;
+    miWatchQueue.clear();
+    miWatchTx.clear();
+    miWatchRead = {};
+    miWatchWrite = {};
+}
+
+void heartratebelt::miWatchFail(const QString &message) {
+    miWatchTimeout.stop();
+    m_heartRateDiagnostic = message;
+    emit debug(QStringLiteral("Mi Watch protocol stopped: ") + message);
+    miWatchAuthenticated = false;
+    miWatchQueue.clear();
+    miWatchTx.clear();
+    miWatchRx.clear();
+    miWatchRxCount = 0;
+    disconnectingForGood = true;
+    publishHeartRate(0);
+    if (m_control) m_control->disconnectFromDevice();
+}
+
+void heartratebelt::miWatchSubscribe(QLowEnergyService *service) {
+    miWatchRead = service->characteristic(miColorRead);
+    miWatchWrite = service->characteristic(miColorWrite);
+    auto usable = [](const QLowEnergyCharacteristic &c) {
+        return c.isValid() && c.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration).isValid() &&
+            (c.properties().testFlag(QLowEnergyCharacteristic::Notify) || c.properties().testFlag(QLowEnergyCharacteristic::Indicate)) &&
+            (c.properties().testFlag(QLowEnergyCharacteristic::Write) || c.properties().testFlag(QLowEnergyCharacteristic::WriteNoResponse));
+    };
+    if (!usable(miWatchRead) || !usable(miWatchWrite)) {
+        miWatchFail(tr("Mi Watch: niekompletne kanały poleceń Color Sport."));
+        return;
+    }
+    connect(service, &QLowEnergyService::characteristicChanged, this, &heartratebelt::characteristicChanged);
+    connect(service, &QLowEnergyService::characteristicWritten, this, &heartratebelt::characteristicWritten);
+    connect(service, &QLowEnergyService::descriptorWritten, this, &heartratebelt::descriptorWritten);
+    connect(service, static_cast<void (QLowEnergyService::*)(QLowEnergyService::ServiceError)>(&QLowEnergyService::error),
+            this, &heartratebelt::errorService);
+    miWatchSubscriptions = 1;
+    const auto value = miWatchWrite.properties().testFlag(QLowEnergyCharacteristic::Notify)
+        ? QByteArray::fromHex("0100") : QByteArray::fromHex("0200");
+    service->writeDescriptor(miWatchWrite.descriptor(QBluetoothUuid::ClientCharacteristicConfiguration), value);
+    miWatchTimeout.start(12000);
+}
+
+void heartratebelt::miWatchFrame(const QLowEnergyCharacteristic &c, const QByteArray &frame) {
+    if (!gattCommunicationChannelService || !c.isValid() ||
+        gattCommunicationChannelService->state() != QLowEnergyService::ServiceDiscovered) return;
+    const auto mode = c.properties().testFlag(QLowEnergyCharacteristic::Write)
+        ? QLowEnergyService::WriteWithResponse : QLowEnergyService::WriteWithoutResponse;
+    gattCommunicationChannelService->writeCharacteristic(c, frame, mode);
+}
+
+void heartratebelt::miWatchSend(const QByteArray &payload) {
+    if (!miWatchVendor || miWatchSubscriptions != 3 || payload.isEmpty()) return;
+    miWatchQueue.enqueue(payload);
+    miWatchSendNext();
+}
+void heartratebelt::miWatchSendNext() {
+    if (!miWatchTx.isEmpty() || miWatchQueue.isEmpty()) return;
+    miWatchTx = miWatchQueue.dequeue();
+    const unsigned chunks = unsigned((miWatchTx.size() + miColorChunkSize - 1) / miColorChunkSize);
+    miWatchFrame(miWatchWrite, QByteArray::fromHex("00000000") + MiColorSport::le16(chunks));
+    miWatchTimeout.start(miWatchReleasing ? 2500 : 12000);
+}
+void heartratebelt::miWatchReceive(const QLowEnergyCharacteristic &c, const QByteArray &frame) {
+    if (disconnectingForGood || frame.size() < 2) return;
+    const unsigned index = MiColorSport::read16(frame);
+    if (index) {
+        if (c != miWatchRead || !miWatchRxCount || index > miWatchRxCount || frame.size() > 520) return;
+        miWatchRx.insert(index, frame.mid(2));
+        if (unsigned(miWatchRx.size()) == miWatchRxCount) {
+            QByteArray payload;
+            for (unsigned i = 1; i <= miWatchRxCount; ++i) payload += miWatchRx.value(i);
+            miWatchRx.clear(); miWatchRxCount = 0;
+            miWatchFrame(c, QByteArray::fromHex("00000100"));
+            miWatchHandle(payload);
+        }
+        return;
+    }
+    if (frame.size() < 4) return;
+    const unsigned type = static_cast<unsigned char>(frame.at(2));
+    const unsigned flag = static_cast<unsigned char>(frame.at(3));
+    if (c == miWatchWrite && type == 1 && !miWatchTx.isEmpty()) {
+        const unsigned count = unsigned((miWatchTx.size() + miColorChunkSize - 1) / miColorChunkSize);
+        auto sendChunk = [&](unsigned i) {
+            if (i && i <= count)
+                miWatchFrame(c, MiColorSport::le16(i) + miWatchTx.mid(int(i - 1) * miColorChunkSize, miColorChunkSize));
+        };
+        if (flag == 1) {
+            for (unsigned i = 1; i <= count; ++i) sendChunk(i);
+        } else if (flag == 5) {
+            for (int i = 4; i + 1 < frame.size(); i += 2) sendChunk(MiColorSport::read16(frame, i));
+        } else if (flag == 0) {
+            const bool stopped = miWatchTx == MiColorSport::stop();
+            miWatchTx.clear();
+            if (stopped && miWatchReleasing) { miWatchCompleteRelease(); return; }
+            miWatchSendNext();
+        } else if (flag == 2) {
+            if (miWatchReleasing) miWatchCompleteRelease();
+            else miWatchFail(tr("Mi Watch: zegarek odrzucił polecenie."));
+        }
+        return;
+    }
+    if (c != miWatchRead) return;
+    if (type == 0 && flag == 0 && frame.size() == 6) {
+        const unsigned count = MiColorSport::read16(frame, 4);
+        if (!count || count > 128) return;
+        miWatchRx.clear(); miWatchRxCount = count;
+        miWatchFrame(c, QByteArray::fromHex("00000101"));
+    } else if (type == 2 && (flag == 0 || flag == 2)) {
+        miWatchFrame(c, QByteArray::fromHex("00000300"));
+        miWatchHandle(frame.mid(4));
+    }
+}
+void heartratebelt::miWatchHandle(const QByteArray &payload) {
+    const auto command = MiColorSport::parse(payload);
+    if (!command.valid || miWatchReleasing) return;
+    if (command.n.value(1) == 1 && command.n.value(2) == 5 && !miWatchAuthenticated) {
+        if (!MiColorSport::authAccepted(command)) { miWatchFail(tr("Mi Watch: odrzucono ID konta Xiaomi.")); return; }
+        miWatchAuthenticated = true;
+        m_heartRateDiagnostic = tr("Mi Watch: uwierzytelniono. Oczekiwanie na puls Xiaomi.");
+        miWatchSend(MiColorSport::start());
+        miWatchTimeout.start(20000);
+        return;
+    }
+    if (!miWatchAuthenticated) return;
+    const int bpm = MiColorSport::pulse(command);
+    if (bpm >= 0) {
+        if (bpm > 0) { miWatchTimeout.stop(); m_heartRateDiagnostic.clear(); }
+        publishHeartRate(uint16_t(bpm));
+    }
+}
+void heartratebelt::releaseMiWatchSession() {
+    miWatchReleasing = true;
+    miWatchAccount.clear();
+    miWatchQueue.clear();
+    publishHeartRate(0);
+    if (miWatchVendor && miWatchAuthenticated && miWatchSubscriptions == 3) {
+        miWatchSend(MiColorSport::stop());
+        miWatchTimeout.start(2500);
+    } else miWatchCompleteRelease();
+}
+void heartratebelt::miWatchCompleteRelease() {
+    miWatchTimeout.stop();
+    disconnectForGood();
 }
 
 void heartratebelt::serviceScanDone(void) {
@@ -343,18 +533,24 @@ void heartratebelt::serviceScanDone(void) {
                          name.startsWith(QStringLiteral("Mi ColorS"), Qt::CaseInsensitive) ||
                          name.contains(QStringLiteral("XMWTCL02"), Qt::CaseInsensitive) ||
                          name.startsWith(QStringLiteral("Xiaomi Mi Watch"), Qt::CaseInsensitive);
+    miWatchVendor = miWatch && !miWatchAccount.isEmpty() && services.contains(miColorService);
     gloryFit = !miWatch && !services.contains(standardHeartRateService) && services.contains(gloryFitService);
     if (miWatch) {
         for (const QBluetoothUuid &uuid : services)
             emit debug(QStringLiteral("Mi Watch GATT service: ") + uuid.toString());
-        if (!services.contains(standardHeartRateService)) {
-            m_heartRateDiagnostic = tr("Mi Watch: wykryto Bluetooth, ale brak standardowej usługi pulsu (180D).");
-            emit debug(QStringLiteral("Mi Watch: standard 180D heart rate service unavailable; vendor protocol not implemented."));
+        if (miWatchVendor) {
+            m_heartRateDiagnostic = tr("Mi Watch: wykryto protokół Color Sport. Inicjalizacja…");
+        } else if (!services.contains(standardHeartRateService)) {
+            m_heartRateDiagnostic = services.contains(miColorService)
+                ? tr("Mi Watch: wpisz ID konta Xiaomi w panelu OrBeat.")
+                : tr("Mi Watch: brak 180D i usługi protokołu Color Sport.");
+            emit debug(QStringLiteral("Mi Watch: no supported measurement service enabled."));
         } else {
             m_heartRateDiagnostic = tr("Mi Watch: usługa pulsu wykryta. Oczekiwanie na pomiar.");
         }
     }
-    const QBluetoothUuid heartRateService = gloryFit ? gloryFitService : standardHeartRateService;
+    const QBluetoothUuid heartRateService = miWatchVendor ? miColorService :
+        (gloryFit ? gloryFitService : standardHeartRateService);
 
     for (const QBluetoothUuid &s : services) {
         qDebug() << QStringLiteral("heartRateBelt services ") << s.toString();
@@ -365,7 +561,7 @@ void heartratebelt::serviceScanDone(void) {
                         &heartratebelt::stateChanged);
                 gattCommunicationChannelService->discoverDetails();
             }
-        } else if (s == QBluetoothUuid::BatteryService) {
+        } else if (!miWatchVendor && s == QBluetoothUuid::BatteryService) {
             QBluetoothUuid _gattBatteryServiceId(QBluetoothUuid::BatteryService);
             gattBatteryService = m_control->createServiceObject(_gattBatteryServiceId);
             connect(gattBatteryService, &QLowEnergyService::stateChanged, this,
@@ -454,7 +650,8 @@ void heartratebelt::controllerStateChanged(QLowEnergyController::ControllerState
     }
     
     if (state == QLowEnergyController::UnconnectedState) {
-        if (!m_heartRateDiagnostic.isEmpty())
+        miWatchResetTransport();
+        if (!m_heartRateDiagnostic.isEmpty() && !disconnectingForGood)
             m_heartRateDiagnostic = tr("Mi Watch: rozłączony. Sprawdź połączenie w Mi Fitness.");
         gloryFitPassiveTimer.stop();
         gloryFitStartTimer.stop();
@@ -467,8 +664,13 @@ void heartratebelt::controllerStateChanged(QLowEnergyController::ControllerState
         }
     }
 
-    if (state == QLowEnergyController::UnconnectedState && m_control && !disconnectingForGood) {
+    if (state == QLowEnergyController::UnconnectedState && m_control && !disconnectingForGood && !miWatchReleasing) {
         qDebug() << QStringLiteral("trying to connect back again...");
-        connectBackLater();
+        if (!miWatchAccount.isEmpty()) {
+            QTimer::singleShot(2000, this, [this]() {
+                if (m_control && !disconnectingForGood && !miWatchReleasing &&
+                    m_control->state() == QLowEnergyController::UnconnectedState) m_control->connectToDevice();
+            });
+        } else connectBackLater();
     }
 }

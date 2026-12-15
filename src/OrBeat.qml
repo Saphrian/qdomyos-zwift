@@ -446,6 +446,12 @@ Rectangle {
                     wrapMode: Text.Wrap
                     horizontalAlignment: Text.AlignHCenter
                 }
+                ActionButton {
+                    visible: metrics.miWatchSelected === true
+                    Layout.fillWidth: true
+                    text: metrics.miWatchAccountReady ? qsTr("Zmień ID Xiaomi") : qsTr("Ustaw ID konta Xiaomi")
+                    onClicked: miAccountDialog.open()
+                }
                 Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(240, panel.width * 0.52, panel.height * 0.26)
@@ -789,6 +795,48 @@ Rectangle {
                 }
                 ActionButton { visible: exportStatus < 0; Layout.fillWidth: true; text: qsTr("Ponów"); onClicked: backend.orBeatRetryExport() }
                 ActionButton { Layout.fillWidth: true; prominent: true; text: qsTr("Wróć do pulpitu"); onClicked: { phase = "dashboard"; summary = ({}) } }
+            }
+        }
+    }
+    Dialog {
+        id: miAccountDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(380, parent.width - 30)
+        modal: true
+        title: qsTr("Mi Watch – ID Xiaomi")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: { miAccountInput.text = ""; miAccountError.visible = false }
+        onRejected: miAccountInput.text = ""
+        onAccepted: {
+            if (!backend.orBeatSetMiWatchAccount(miAccountInput.text)) {
+                miAccountDialog.open()
+                miAccountError.visible = true
+            } else miAccountInput.text = ""
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Wpisz numeryczny identyfikator swojego konta Xiaomi, nie hasło. Pozostaje tylko w pamięci OrBeat do zamknięcia aplikacji. Zegarek nie jest rozparowywany.")
+            }
+            TextField {
+                id: miAccountInput
+                Layout.fillWidth: true
+                inputMethodHints: Qt.ImhDigitsOnly
+                echoMode: TextInput.Password
+                maximumLength: 24
+                validator: RegExpValidator { regExp: /^[0-9]{1,24}$/ }
+                placeholderText: qsTr("ID konta Xiaomi")
+            }
+            Label {
+                id: miAccountError
+                visible: false
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Wpisz poprawny numer konta.")
+                color: "red"
             }
         }
     }

@@ -863,6 +863,9 @@ class homeform : public QObject {
     Q_INVOKABLE void selectGymModeDevice(const QString &deviceName);
     Q_INVOKABLE bool hasConnectedDevice() const;
     Q_INVOKABLE QVariantMap orBeatMetrics();
+    Q_INVOKABLE bool orBeatSetMiWatchAccount(const QString &account) {
+        return bluetoothManager && bluetoothManager->setMiWatchAccount(account);
+    }
     Q_INVOKABLE void orBeatBegin();
     Q_INVOKABLE bool orBeatResistance(int level);
     Q_INVOKABLE void orBeatFreezeSession();

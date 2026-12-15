@@ -12,3 +12,6 @@ Keep the watch bound to Mi Fitness. OrBeat now prioritizes an already connected 
 
 ## Observed Bluetooth name
 A Galaxy S23 user reported `Mi ColorS 38BA` for XMWTCL02. Recognize the case-insensitive `Mi ColorS` prefix (suffix varies per watch), include matching connected Android GATT watches directly in the device dropdown, and refresh that list on opening. Discovery is not evidence of live HR support; do not treat Xiaomi vendor payloads as standard heart rate.
+
+## Experimental Color Sport session
+Protocol reference: https://github.com/Freeyourgadget/Gadgetbridge (xiaomi.proto, XiaomiUuids, XiaomiAuthService, XiaomiCharacteristic, XiaomiHealthService). The minimal independent implementation uses service 1314f000, read 1314f005, write 1314f001, plaintext chunk framing, command 1/5 auth, 8/45 start, 8/46 stop, 8/47 live event. Account ID is provided in OrBeat dashboard and held only in process memory; do not use a password. Selection alone does not start Xiaomi measurement. Start a workout to attempt auth and live data, Stop to request measurement stop and release this app's GATT session. Android cannot force Mi Fitness to disconnect, and simultaneous authentication may conflict; do not unpair or reset. This is hardware-untested; standard HR and KW66 are retained. The ID is not included in debug command dumps.

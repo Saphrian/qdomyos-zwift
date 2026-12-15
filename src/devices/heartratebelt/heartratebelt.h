@@ -25,6 +25,8 @@
 #include <QObject>
 #include <QTime>
 #include <QDateTime>
+#include <QMap>
+#include <QQueue>
 
 #include "treadmill.h"
 
@@ -44,9 +46,29 @@ class heartratebelt : public treadmill {
     // Another sensor was chosen: disconnects without the automatic reconnection
     void disconnectForGood();
     void preserveSharedMeasurement(bool enabled) { sharedMeasurement = enabled; }
+    void setMiWatchAccount(const QString &account) { miWatchAccount = account; }
+    void releaseMiWatchSession();
 
   private:
     QString m_heartRateDiagnostic;
+    QString miWatchAccount;
+    bool miWatchVendor = false, miWatchAuthenticated = false, miWatchReleasing = false;
+    int miWatchSubscriptions = 0;
+    QLowEnergyCharacteristic miWatchRead, miWatchWrite;
+    QMap<unsigned, QByteArray> miWatchRx;
+    unsigned miWatchRxCount = 0;
+    QByteArray miWatchTx;
+    QQueue<QByteArray> miWatchQueue;
+    QTimer miWatchTimeout;
+    void miWatchResetTransport();
+    void miWatchFail(const QString &message);
+    void miWatchFrame(const QLowEnergyCharacteristic &c, const QByteArray &frame);
+    void miWatchSend(const QByteArray &payload);
+    void miWatchSendNext();
+    void miWatchReceive(const QLowEnergyCharacteristic &c, const QByteArray &frame);
+    void miWatchHandle(const QByteArray &payload);
+    void miWatchSubscribe(QLowEnergyService *service);
+    void miWatchCompleteRelease();
     bool disconnectingForGood = false;
     QLowEnergyService *gattCommunicationChannelService = nullptr;
     QLowEnergyService *gattBatteryService = nullptr;

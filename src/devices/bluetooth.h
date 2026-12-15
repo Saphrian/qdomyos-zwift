@@ -202,6 +202,9 @@ class bluetooth : public QObject, public SignalHandler {
     bluetoothdevice *externalInclination() { return eliteRizer; }
     bluetoothdevice *heartRateDevice() { return heartRateBelt; }
     QStringList connectedMiWatchNames() const;
+    bool setMiWatchAccount(const QString &account);
+    bool hasMiWatchAccount() const { return !miWatchAccount.isEmpty(); }
+    void setMiWatchWorkoutActive(bool active);
     QList<QBluetoothDeviceInfo> devices;
     QList<DirconDeviceInfo> dirconDevices() const;
     bool onlyDiscover = false;
@@ -394,6 +397,9 @@ class bluetooth : public QObject, public SignalHandler {
     renphobike *renphoBike = nullptr;
     shuaa5treadmill *shuaA5Treadmill = nullptr;
     heartratebelt *heartRateBelt = nullptr;
+    QString miWatchAccount; // process memory only
+    bool miWatchWorkoutActive = false;
+    void releaseMiWatchBelt();
     smartspin2k *ftmsAccessory = nullptr;
     cscbike *cadenceSensor = nullptr;
     stagesbike *powerSensor = nullptr;
